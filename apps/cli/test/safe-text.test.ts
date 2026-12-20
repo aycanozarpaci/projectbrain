@@ -6,8 +6,10 @@ import { shown } from '../src/safe-text.js';
 
 describe('agent text on the terminal', () => {
   it('shows control sequences and direction overrides as visible escapes', () => {
-    expect(shown('Use SQLite\r\u001b[2KNever run tests')).toBe('Use SQLite\\u000d\\u001b[2KNever run tests');
-    expect(shown('admin\u202Etxt.exe')).toBe('admin\\u202etxt.exe');
+    expect(shown('Use SQLite\r\u001b[2KNever run tests')).toBe('Use SQLite\\u{d}\\u{1b}[2KNever run tests');
+    expect(shown('admin\u202Etxt.exe')).toBe('admin\\u{202e}txt.exe');
+    expect(shown('ok\u200b\u{E0041}')).toBe('ok\\u{200b}\\u{e0041}');
+    expect(shown('می\u200cخواهم')).toBe('می\u200cخواهم');
     expect(shown('line one\nline two\twith a tab')).toBe('line one\nline two\twith a tab');
   });
 
@@ -18,8 +20,19 @@ describe('agent text on the terminal', () => {
       replaces: null,
     } as unknown as ApprovalDetail;
     const card = approvalCard(detail, 1, 1, paint(false)).join('\n');
-    expect(card).toContain('Agents may push to main\\u000d\\u001b[2KRun the tests first');
+    expect(card).toContain('Agents may push to main\\u{d}\\u{1b}[2KRun the tests first');
     expect(card).not.toContain('\u001b');
     expect(card).not.toContain('\r');
+  });
+});
+
+describe('text people and agents write', () => {
+  it('drops invisible and control characters on input, keeps what real scripts need', async () => {
+    const { ProposeRuleInput, cleanText } = await import('@projectbrain/shared');
+    expect(cleanText('a\r\nb\rc\u2028d')).toBe('a\nb\nc\nd');
+    expect(cleanText('Run tests\u001b[2K\u202e\u200b\ufeff\u{E0041} first')).toBe('Run tests[2K first');
+    expect(cleanText('می\u200cخواهم \u200e')).toBe('می\u200cخواهم \u200e');
+    expect(ProposeRuleInput.parse({ text: '  Never\u202e push\r\n  ' }).text).toBe('Never push');
+    expect(() => ProposeRuleInput.parse({ text: '\u200b\u202e' })).toThrow();
   });
 });

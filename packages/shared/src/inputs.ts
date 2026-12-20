@@ -16,7 +16,20 @@ export function parseInput<S extends z.ZodType>(schema: S, data: unknown): z.out
  * Core services parse with these schemas before touching the database.
  */
 
-const text = (max: number) => z.string().trim().min(1).max(max);
+/**
+ * Characters that can make a screen show something other than the stored text: control characters
+ * (except tab and line feed), DEL and C1 controls, direction embeddings, overrides and isolates,
+ * zero-width spaces and word joiners, the byte-order mark and Unicode tag characters. Joiners
+ * (U+200C, U+200D) and direction marks (U+200E, U+200F, U+061C) stay: real scripts need them.
+ */
+const INVISIBLE = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200b\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff\u{e0000}-\u{e007f}]/gu;
+
+/** Text people and agents write: line breaks become "\n", invisible characters are dropped. */
+export function cleanText(value: string): string {
+  return value.replace(/\r\n?|[\u2028\u2029]/g, '\n').replace(INVISIBLE, '');
+}
+
+const text = (max: number) => z.string().transform(cleanText).pipe(z.string().trim().min(1).max(max));
 const id = z.number().int().positive();
 
 /** Who performed an action, e.g. "cli:user", "agent:claude-code", "discovery". */

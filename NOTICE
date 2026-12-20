@@ -1,0 +1,18 @@
+ProjectBrain
+Copyright 2026 Can Özkan Özarpacı
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+The dashboard includes icons from Lucide (https://lucide.dev), ISC License,
+some of them derived from Feather (MIT License); the full notices are in
+packages/web/src/icons.ts.
+
+The dashboard includes the Be Vietnam Pro typeface (subset to Latin and
+Latin Extended-A), Copyright 2021 The Be Vietnam Pro Project Authors
+(https://github.com/bettergui/BeVietnamPro), licensed under the SIL Open Font
+License, Version 1.1 (see OFL-BeVietnamPro.txt).
+
+Agent brand marks (packages/web/src/brands.ts) come from Simple Icons
+(https://simpleicons.org), CC0 1.0. The marks are trademarks of their
+respective owners and are shown only to identify which agent did something;
+their use implies no endorsement.

@@ -1,0 +1,29 @@
+# Dependencies and build output
+node_modules/
+dist/
+*.tsbuildinfo
+coverage/
+# Built by `pnpm pack:cli`; CI builds its own copy
+release/
+
+# ProjectBrain's own local database for this repository
+.projectbrain/
+
+# Local working notes that never leave this machine: the session log
+# (IMPLEMENTATION_STATUS.md), sprint plans and third-party UI reference shots
+_local/
+
+# Per-machine agent setup written by `projectbrain agents`; holds absolute local paths
+.claude/settings.local.json
+.codex/
+
+# Secrets and editor/OS noise
+.env
+.env.*
+*.pem
+*.key
+*.log
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

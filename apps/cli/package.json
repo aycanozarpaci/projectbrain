@@ -1,0 +1,28 @@
+{
+  "name": "@projectbrain/cli",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "dependencies": {
+    "@projectbrain/shared": "workspace:*",
+    "@projectbrain/db": "workspace:*",
+    "@projectbrain/core": "workspace:*",
+    "commander": "^15.1.0",
+    "zod": "^4.6.7",
+    "@projectbrain/mcp": "workspace:*",
+    "@projectbrain/web": "workspace:*"
+  },
+  "bin": {
+    "projectbrain": "./dist/bin.js"
+  }
+}

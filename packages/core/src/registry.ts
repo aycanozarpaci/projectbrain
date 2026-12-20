@@ -1,0 +1,227 @@
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { PbError, msg } from '@projectbrain/shared';
+import { z } from 'zod';
+import { DB_FILE, findProjectRoot, PB_DIR } from './context.js';
+import { nowIso } from './util.js';
+
+/**
+ * The local project registry: a list of the ProjectBrain projects on this machine, so that
+ * `--project`, `projects` and the dashboard can find them. It stores only uid, name and root,
+ * never project data, and it never leaves the machine.
+ */
+
+export const REGISTRY_FILE = 'projects.json';
+
+/** `~/.projectbrain`, or the folder named by PROJECTBRAIN_HOME. */
+export function projectbrainHome(env: NodeJS.ProcessEnv = process.env): string {
+  const h = env.PROJECTBRAIN_HOME;
+  return h !== undefined && h.trim() !== '' ? resolve(h) : join(homedir(), '.projectbrain');
+}
+
+export const registryPath = (home = projectbrainHome()): string => join(home, REGISTRY_FILE);
+
+const UID = /^[0-9a-f]{32}$/;
+
+const RegisteredProjectSchema = z
+  .object({
+    uid: z.string().regex(UID),
+    name: z.string().min(1).max(200),
+    root: z.string().min(1),
+    registeredAt: z.string(),
+    lastSeenAt: z.string(),
+  })
+  .strict();
+
+const RegistryFileSchema = z
+  .object({
+    format: z.literal('projectbrain-registry'),
+    version: z.literal(1),
+    projects: z.array(RegisteredProjectSchema),
+  })
+  .strict();
+
+export type RegisteredProject = z.infer<typeof RegisteredProjectSchema>;
+
+export interface ListedProject extends RegisteredProject {
+  /** The root still holds a ProjectBrain database. */
+  available: boolean;
+}
+
+/** Compares paths the way the file system does: case-insensitive on Windows and macOS. */
+export function samePath(a: string, b: string): boolean {
+  const norm = (p: string) => {
+    const r = resolve(p).replace(/[\\/]+$/, '');
+    return process.platform === 'win32' || process.platform === 'darwin' ? r.toLowerCase() : r;
+  };
+  return norm(a) === norm(b);
+}
+
+/** Reads the registry; a missing file is an empty registry, an invalid one is an error. */
+export function readRegistry(home = projectbrainHome()): RegisteredProject[] {
+  const file = registryPath(home);
+  if (!existsSync(file)) return [];
+  let raw: unknown;
+  try {
+    raw = JSON.parse(readFileSync(file, 'utf8'));
+  } catch (err) {
+    throw new PbError('REGISTRY_INVALID', msg('{file} is not valid JSON ({reason}); fix or delete it. It was not changed.', { file, reason: err instanceof Error ? err.message : String(err) }));
+  }
+  const parsed = RegistryFileSchema.safeParse(raw);
+  if (!parsed.success) {
+    throw new PbError('REGISTRY_INVALID', msg('{file} is not a ProjectBrain registry ({reason}); fix or delete it. It was not changed.', { file, reason: parsed.error.issues[0]?.message ?? 'invalid' }));
+  }
+  return parsed.data.projects;
+}
+
+/** How long a writer waits for another one, and when a lock counts as left behind by a crash. */
+export const REGISTRY_LOCK_WAIT_MS = 5_000;
+export const REGISTRY_LOCK_STALE_MS = 30_000;
+
+const sleep = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+/**
+ * Runs a read-modify-write of the registry while holding `projects.json.lock`, so two commands
+ * that register projects at the same time do not lose each other's entry. The lock is a file
+ * created exclusively; one older than REGISTRY_LOCK_STALE_MS is treated as left by a crashed
+ * process and removed.
+ */
+export function withRegistryLock<T>(home: string, fn: () => T, opts: { waitMs?: number; staleMs?: number } = {}): T {
+  return withFileLock(registryPath(home), fn, opts);
+}
+
+/** Holds `<file>.lock` (created exclusively) while `fn` runs; see withRegistryLock. */
+export function withFileLock<T>(file: string, fn: () => T, opts: { waitMs?: number; staleMs?: number } = {}): T {
+  mkdirSync(dirname(file), { recursive: true });
+  const lock = `${file}.lock`;
+  const deadline = Date.now() + (opts.waitMs ?? REGISTRY_LOCK_WAIT_MS);
+  let fd: number | null = null;
+  for (let attempt = 0; fd === null; attempt++) {
+    try {
+      fd = openSync(lock, 'wx');
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      // Windows answers EPERM while another process is deleting the lock file: that is busy too.
+      if (code !== 'EEXIST' && code !== 'EPERM' && code !== 'EACCES' && code !== 'EBUSY') throw err;
+      if (code === 'EEXIST') {
+        try {
+          if (Date.now() - statSync(lock).mtimeMs > (opts.staleMs ?? REGISTRY_LOCK_STALE_MS)) {
+            unlinkSync(lock);
+            continue;
+          }
+        } catch {
+          continue; // released meanwhile
+        }
+      }
+      if (Date.now() > deadline) {
+        throw new PbError('REGISTRY_BUSY', msg('{file} is held by another ProjectBrain command; try again. If no other command runs, delete the lock file.', { file: lock }));
+      }
+      sleep(Math.min(5 + attempt * 5, 50));
+    }
+  }
+  try {
+    writeSync(fd, `${process.pid}\n`);
+    return fn();
+  } finally {
+    closeSync(fd);
+    try {
+      unlinkSync(lock);
+    } catch {
+      /* already gone */
+    }
+  }
+}
+
+/** Replaces the file atomically. Windows refuses a rename while a reader has the file open, so it retries briefly. */
+function writeRegistry(projects: RegisteredProject[], home: string): void {
+  mkdirSync(home, { recursive: true });
+  const file = registryPath(home);
+  const sorted = [...projects].sort((a, b) => a.name.localeCompare(b.name) || a.root.localeCompare(b.root));
+  const tmp = `${file}.${process.pid}.tmp`;
+  writeFileSync(tmp, `${JSON.stringify({ format: 'projectbrain-registry', version: 1, projects: sorted }, null, 2)}\n`);
+  for (let attempt = 0; ; attempt++) {
+    try {
+      renameSync(tmp, file);
+      return;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if ((code !== 'EPERM' && code !== 'EACCES' && code !== 'EBUSY') || attempt >= 20) {
+        try {
+          unlinkSync(tmp);
+        } catch {
+          /* ignore */
+        }
+        throw err;
+      }
+      sleep(10 + attempt * 10);
+    }
+  }
+}
+
+/** Adds or updates a project, matched by uid or by root (a moved or re-created project). */
+export function registerProject(project: { uid: string; name: string; root: string }, home = projectbrainHome()): RegisteredProject {
+  return withRegistryLock(home, () => {
+  const current = readRegistry(home);
+  const now = nowIso();
+  const previous = current.find((p) => p.uid === project.uid) ?? current.find((p) => samePath(p.root, project.root));
+  const entry: RegisteredProject = {
+    uid: project.uid,
+    name: project.name,
+    root: resolve(project.root),
+    registeredAt: previous?.registeredAt ?? now,
+    lastSeenAt: now,
+  };
+  writeRegistry([...current.filter((p) => p.uid !== project.uid && !samePath(p.root, project.root)), entry], home);
+  return entry;
+  });
+}
+
+const hasDatabase = (root: string) => existsSync(join(root, PB_DIR, DB_FILE));
+
+export function listRegisteredProjects(home = projectbrainHome()): ListedProject[] {
+  return readRegistry(home).map((p) => ({ ...p, available: hasDatabase(p.root) }));
+}
+
+/**
+ * Finds a project by registered name (case-insensitive), uid, uid prefix (6+ characters) or
+ * path. Returns the project root. An ambiguous name is an error that lists the candidates.
+ */
+export function resolveProjectRef(ref: string, cwd: string, home = projectbrainHome()): { root: string; entry: RegisteredProject | null } {
+  const wanted = ref.trim();
+  if (wanted === '') throw new PbError('VALIDATION', msg('the project reference is empty'));
+  const projects = readRegistry(home);
+  const lower = wanted.toLowerCase();
+
+  const byUid = projects.filter((p) => p.uid === lower || (lower.length >= 6 && /^[0-9a-f]+$/.test(lower) && p.uid.startsWith(lower)));
+  if (byUid.length === 1) return { root: byUid[0]!.root, entry: byUid[0]! };
+
+  const byName = projects.filter((p) => p.name.toLowerCase() === lower);
+  if (byName.length === 1) return { root: byName[0]!.root, entry: byName[0]! };
+  if (byName.length > 1) {
+    throw new PbError(
+      'VALIDATION',
+      msg('more than one project is named "{name}": {list}. Use the path or the uid instead.', { name: wanted, list: byName.map((p) => `${p.root} (uid ${p.uid.slice(0, 8)})`).join(', ') }),
+      { candidates: byName.map((p) => ({ uid: p.uid, root: p.root })) },
+    );
+  }
+
+  const asPath = resolve(cwd, wanted);
+  if (existsSync(asPath) && statSync(asPath).isDirectory()) {
+    const root = findProjectRoot(asPath);
+    if (root !== null) return { root, entry: projects.find((p) => samePath(p.root, root)) ?? null };
+  }
+
+  const known = projects.map((p) => p.name).join(', ');
+  throw new PbError('NOT_FOUND', known
+      ? msg('no ProjectBrain project matches "{name}"; registered projects: {list}', { name: wanted, list: known })
+      : msg('no ProjectBrain project matches "{name}"; no projects are registered yet (run "projectbrain init" in a repository)', { name: wanted }));
+}
+
+/** Removes a project from the registry. Its database is not touched. */
+export function forgetProject(ref: string, cwd: string, home = projectbrainHome()): RegisteredProject {
+  const { root, entry } = resolveProjectRef(ref, cwd, home);
+  if (entry === null) throw new PbError('NOT_FOUND', msg('{dir} is not in the registry', { dir: root }));
+  withRegistryLock(home, () => writeRegistry(readRegistry(home).filter((p) => p.uid !== entry.uid), home));
+  return entry;
+}

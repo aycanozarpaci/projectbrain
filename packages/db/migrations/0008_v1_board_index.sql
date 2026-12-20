@@ -1,0 +1,1 @@
+CREATE INDEX `tasks_board` ON `tasks` (`project_id`,`status`,`updated_at`);

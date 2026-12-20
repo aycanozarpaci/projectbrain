@@ -1,0 +1,17 @@
+{
+  "name": "@projectbrain/mcp",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" }
+  },
+  "files": ["dist"],
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "@projectbrain/core": "workspace:*",
+    "@projectbrain/shared": "workspace:*",
+    "zod": "^4.6.7"
+  }
+}

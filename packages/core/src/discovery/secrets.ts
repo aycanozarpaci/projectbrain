@@ -36,10 +36,17 @@ const DENIED_PATTERNS: readonly RegExp[] = [
 /**
  * Returns "secret" when any segment of the repository-relative path is a denied directory or
  * matches a denied name pattern, otherwise null.
+ *
+ * Segments are compared the way Windows opens them: either slash separates them, trailing dots
+ * and spaces are dropped (".env " opens ".env"), and a segment with ":" is refused outright,
+ * because "name:stream" (".env::$DATA") opens a data stream of "name".
  */
 export function deniedReason(relPath: string): 'secret' | null {
-  const segments = relPath.split('/').filter((s) => s !== '');
-  for (const seg of segments) {
+  const segments = relPath.split(/[\\/]+/).filter((s) => s !== '');
+  for (const raw of segments) {
+    if (raw.includes(':')) return 'secret';
+    const seg = raw.replace(/[. ]+$/, '');
+    if (seg === '') continue;
     if (DENIED_DIRS.has(seg.toLowerCase())) return 'secret';
     if (DENIED_PATTERNS.some((re) => re.test(seg))) return 'secret';
   }

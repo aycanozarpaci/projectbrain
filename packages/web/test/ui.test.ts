@@ -289,8 +289,12 @@ describe('read-only dashboard', () => {
   it('walks through connecting an agent in a dialog, with the real state of each step and no script', async () => {
     const claudeConfig = join(dirs[0]!, 'claude.json');
     const spelled = root.replace(/\\/g, '/');
-    const other = spelled.replace(/^./, (c) => (c === c.toLowerCase() ? c.toUpperCase() : c.toLowerCase()));
-    writeFileSync(claudeConfig, JSON.stringify({ projects: { [spelled]: { mcpServers: { projectbrain: { args: ['x', 'mcp', '--root', spelled] } } }, [other]: { mcpServers: {} } } }));
+    // A second spelling of the same folder exists only where paths ignore case (Windows, macOS).
+    const caseInsensitive = process.platform === 'win32' || process.platform === 'darwin';
+    const other = spelled.replace(/[A-Za-z]/, (c) => (c === c.toLowerCase() ? c.toUpperCase() : c.toLowerCase()));
+    const projects: Record<string, unknown> = { [spelled]: { mcpServers: { projectbrain: { args: ['x', 'mcp', '--root', spelled] } } } };
+    if (caseInsensitive) projects[other] = { mcpServers: {} };
+    writeFileSync(claudeConfig, JSON.stringify({ projects }));
     const wiz = await startUiServer({ port: 0, home, claudeConfig, cliBin: '/opt/pb/bin.js' });
     try {
       const at = async (q: string) => (await get(wiz.port, `/p/${uid}?${q}`)).body;
@@ -322,8 +326,12 @@ describe('read-only dashboard', () => {
       // Step 3: Claude Code's own file says which spelling of the path loads the server.
       b = dialog(await at('connect=3&sel=1&claude=1'));
       expect(b).toContain(`Sessions opened as &quot;${spelled}&quot; load ProjectBrain.`);
-      expect(b).toContain(`Sessions opened as &quot;${other}&quot; get no ProjectBrain tools yet.`);
-      expect(b).toContain(`claude mcp add --transport stdio --scope local projectbrain -- node &quot;/opt/pb/bin.js&quot; mcp --root &quot;${other}&quot;`);
+      if (caseInsensitive) {
+        expect(b).toContain(`Sessions opened as &quot;${other}&quot; get no ProjectBrain tools yet.`);
+        expect(b).toContain(`claude mcp add --transport stdio --scope local projectbrain -- node &quot;/opt/pb/bin.js&quot; mcp --root &quot;${other}&quot;`);
+      } else {
+        expect(b).not.toContain('get no ProjectBrain tools yet.');
+      }
       expect(b).not.toContain(`--root &quot;${spelled}&quot;`);
 
       // Step 4: waits for the first call, then says who connected.

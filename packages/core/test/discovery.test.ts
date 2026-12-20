@@ -251,4 +251,13 @@ describe('paths', () => {
       expect(deniedReason(p), p).toBeNull();
     }
   });
+
+  it('denies spellings that Windows opens as a secret file', () => {
+    for (const p of ['sub\\.ssh\\known_hosts', 'apps\\web\\.env', '.env ', '.env.', 'keys/id_rsa. ', '.env::$DATA', 'config/.npmrc:stream', 'C:/repo/package.json']) {
+      expect(deniedReason(p), p).toBe('secret');
+    }
+    for (const p of ['apps\\web\\package.json', 'docs/notes.md.', 'README.md ']) {
+      expect(deniedReason(p), p).toBeNull();
+    }
+  });
 });

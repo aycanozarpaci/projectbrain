@@ -2,6 +2,7 @@ import type { ApprovalDetail } from '@projectbrain/core';
 import type { Paint } from './color.js';
 import { importLines } from './format-entities.js';
 import { tx } from './i18n.js';
+import { shown as S } from './safe-text.js';
 
 /**
  * One pending request as a short card for `projectbrain review`: what kind of thing it is, the
@@ -35,18 +36,18 @@ export function approvalCard(d: ApprovalDetail, index: number, total: number, c:
 
   if ('counts' in t) {
     kind = tx('Import package');
-    main = t.title;
-    details = importLines(t, 40).slice(1);
+    main = S(t.title);
+    details = [...importLines(t, 40).slice(1).map(S), '', c.dim(tx('Everything in it: projectbrain imports show {ref}', { ref: t.ref }))];
     effect = tx('Approve: all of it is written at once (phases, tasks, decisions, questions). Reject: nothing is written.');
     by = t.proposedBy;
     at = t.createdAt;
   } else if ('gate' in t) {
     kind = tx('Task review');
-    main = `${t.task.ref}  ${t.task.title}`;
+    main = `${t.task.ref}  ${S(t.task.title)}`;
     // Each criterion with the evidence the agent gave for it, so the person can judge the work here.
-    const evidence = new Map(t.evidence.filter((e) => e.current).map((e) => [e.ref, e.summary]));
+    const evidence = new Map(t.evidence.filter((e) => e.current).map((e) => [e.ref, S(e.summary)]));
     details = t.gate.criteria.flatMap((x) => [
-      `${x.evidence.length ? c.green('✓') : c.red('✗')} ${x.text}`,
+      `${x.evidence.length ? c.green('✓') : c.red('✗')} ${S(x.text)}`,
       ...x.evidence.map((ref) => c.dim(`    ${ref}: ${evidence.get(ref) ?? ''}`)),
     ]);
     effect = tx('Approve: {ref} is done. Reject: it goes back to the agent.', { ref: t.task.ref });
@@ -54,27 +55,27 @@ export function approvalCard(d: ApprovalDetail, index: number, total: number, c:
     at = a.createdAt;
   } else if ('title' in t) {
     kind = a.action === 'supersede' && d.replaces ? tx('Decision, replaces {ref}', { ref: d.replaces.ref }) : tx('Decision');
-    main = t.title;
+    main = S(t.title);
     details = [
-      tx('Decision: {text}', { text: t.decision }),
-      ...(t.context ? [tx('Context: {text}', { text: t.context })] : []),
-      ...(t.consequences ? [tx('Consequences: {text}', { text: t.consequences })] : []),
-      ...(d.replaces ? [c.dim(tx('Replaces {ref}: {title}', { ref: d.replaces.ref, title: d.replaces.title }))] : []),
+      tx('Decision: {text}', { text: S(t.decision) }),
+      ...(t.context ? [tx('Context: {text}', { text: S(t.context) })] : []),
+      ...(t.consequences ? [tx('Consequences: {text}', { text: S(t.consequences) })] : []),
+      ...(d.replaces ? [c.dim(tx('Replaces {ref}: {title}', { ref: d.replaces.ref, title: S(d.replaces.title) }))] : []),
     ];
     effect = tx('Approve: every agent follows this decision.');
     by = t.proposedBy;
     at = t.createdAt;
   } else if ('severity' in t) {
     kind = t.severity === 'mandatory' ? tx('Rule, mandatory') : tx('Rule, advisory');
-    if (t.scope) extra = [tx('only in {scope}', { scope: t.scope })];
-    main = t.text;
+    if (t.scope) extra = [tx('only in {scope}', { scope: S(t.scope) })];
+    main = S(t.text);
     effect = t.severity === 'mandatory' ? tx('Approve: every agent must follow this rule.') : tx('Approve: agents see this rule as advice.');
     by = t.proposedBy;
     at = t.createdAt;
   } else {
     kind = tx('Memory');
-    main = t.summary;
-    details = t.sources.map((s) => c.dim(tx('Source: {path}', { path: s.path })));
+    main = S(t.summary);
+    details = t.sources.map((s) => c.dim(tx('Source: {path}', { path: S(s.path) })));
     effect = tx('Approve: agents treat this as true.');
     by = a.requestedBy;
     at = t.updatedAt;
@@ -87,7 +88,7 @@ export function approvalCard(d: ApprovalDetail, index: number, total: number, c:
     c.bold(main),
     ...(details.length ? ['', ...details] : []),
     '',
-    c.dim(tx('Proposed by {by}, {at}', { by: agent(by), at: shortDate(at) })),
+    c.dim(tx('Proposed by {by}, {at}', { by: S(agent(by)), at: shortDate(at) })),
     c.yellow(effect),
     '',
   ];

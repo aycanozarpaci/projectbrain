@@ -1,3 +1,4 @@
+import { shown } from './safe-text.js';
 import type {
   ApprovalView,
   DecisionView,
@@ -251,7 +252,7 @@ export function formatQuestion(q: QuestionView): string {
 
 export function formatApprovals(as: ApprovalView[]): string {
   if (as.length === 0) return empty(tx('No pending approvals.'));
-  return lines(as.map((a) => `${a.ref.padEnd(6)} [${a.status}] ${a.summary}  (${tx('requested by {by}', { by: a.requestedBy })})`));
+  return lines(as.map((a) => `${a.ref.padEnd(6)} [${a.status}] ${shown(a.summary)}  (${tx('requested by {by}', { by: shown(a.requestedBy) })})`));
 }
 
 export function formatApprovalResult(a: ApprovalView): string {
@@ -286,5 +287,5 @@ export function approvalDetailLines(d: ApprovalDetail): string[] {
 }
 
 export function formatApprovalDetail(d: ApprovalDetail): string {
-  return lines(approvalDetailLines(d));
+  return lines(approvalDetailLines(d).map(shown));
 }

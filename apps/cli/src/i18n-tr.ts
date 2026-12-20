@@ -4,6 +4,7 @@
  */
 export const TR: Readonly<Record<string, string>> = {
   "this ProjectBrain runs from npx's temporary cache ({bin}); agents set up from it stop working when npm clears that cache. Install ProjectBrain globally with npm first, then run this command again.": "bu ProjectBrain npx'in geçici önbelleğinden çalışıyor ({bin}); buradan kurulan ajanlar npm o önbelleği temizleyince çalışmaz. Önce ProjectBrain'i npm ile global olarak kurun, sonra bu komutu yeniden çalıştırın.",
+  "Everything in it: projectbrain imports show {ref}": "Paketin tamamı: projectbrain imports show {ref}",
   "choose at least one agent: --claude, --codex and/or --gemini": "en az bir ajan seçin: --claude, --codex ve/veya --gemini",
   "{file} is not valid JSON; fix it first, nothing was changed": "{file} geçerli bir JSON değil; önce onu düzeltin, hiçbir şey değiştirilmedi",
   "create": "yeni dosya",

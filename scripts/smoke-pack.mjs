@@ -16,9 +16,13 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const outArg = process.argv.indexOf('--out');
 const OUT = resolve(ROOT, outArg > 0 ? process.argv[outArg + 1] : 'release');
 const manifest = join(OUT, 'projectbrain', 'package.json');
-const version = existsSync(manifest) ? JSON.parse(readFileSync(manifest, 'utf8')).version : null;
-// The tarball of the packed version, not just any older one left in the folder.
-const tarball = version !== null && readdirSync(OUT).includes(`projectbrain-${version}.tgz`) ? `projectbrain-${version}.tgz` : null;
+const pkg = existsSync(manifest) ? JSON.parse(readFileSync(manifest, 'utf8')) : null;
+const version = pkg?.version ?? null;
+// node_modules/<name> for a plain name, node_modules/@scope/name for a scoped one.
+const pkgPath = pkg ? pkg.name.split('/') : [];
+// The tarball of the packed version (npm names it "scope-name-version.tgz"), not an older one.
+const tarballName = pkg ? `${pkg.name.replace(/^@/, '').replace('/', '-')}-${version}.tgz` : '';
+const tarball = pkg && readdirSync(OUT).includes(tarballName) ? tarballName : null;
 if (!tarball) {
   console.error('smoke-pack: no tarball; run "node scripts/pack-cli.mjs" first');
   process.exit(1);
@@ -44,7 +48,7 @@ try {
   mkdirSync(install);
   writeFileSync(join(install, 'package.json'), '{ "name": "pb-smoke", "private": true }\n');
   runNpm(['install', '--no-audit', '--no-fund', '--prefer-offline', join(OUT, tarball)], install);
-  const bin = join(install, 'node_modules', 'projectbrain', 'dist', 'bin.js');
+  const bin = join(install, 'node_modules', ...pkgPath, 'dist', 'bin.js');
   const shim = join(install, 'node_modules', '.bin', process.platform === 'win32' ? 'projectbrain.cmd' : 'projectbrain');
   check('installs with a bin shim', existsSync(bin) && existsSync(shim));
 
@@ -99,7 +103,7 @@ try {
   // A global install (npm i -g) lays dependencies out differently; it must run too.
   const prefix = join(work, 'global');
   runNpm(['install', '--global', '--prefix', prefix, '--no-audit', '--no-fund', '--prefer-offline', join(OUT, tarball)], work);
-  const globalBin = join(prefix, ...(process.platform === 'win32' ? [] : ['lib']), 'node_modules', 'projectbrain', 'dist', 'bin.js');
+  const globalBin = join(prefix, ...(process.platform === 'win32' ? [] : ['lib']), 'node_modules', ...pkgPath, 'dist', 'bin.js');
   let globalOk = false;
   try {
     globalOk = execFileSync(process.execPath, [globalBin, 'doctor'], { cwd: repo, env, encoding: 'utf8' }).includes('No errors.');

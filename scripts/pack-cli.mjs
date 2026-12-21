@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Builds the publishable `projectbrain` npm package from the workspace.
+// Builds the publishable npm package (@canozkanozarpaci/projectbrain, command `projectbrain`) from the workspace.
 //
 // The workspace packages (@projectbrain/shared, db, core, mcp, web) are internal: they are
 // copied into the package's lib/ folder and every "@projectbrain/..." import is rewritten to a
@@ -10,7 +10,7 @@
 //
 // The package folder sits directly in <out>, so npm writes the tarball next to it.
 // Usage: pnpm build && node scripts/pack-cli.mjs [--out release]
-// Output: <out>/projectbrain/ (the package folder) and <out>/projectbrain-<version>.tgz.
+// Output: <out>/projectbrain/ (the package folder) and <out>/canozkanozarpaci-projectbrain-<version>.tgz.
 // It never publishes anything.
 
 import { execFileSync } from 'node:child_process';
@@ -130,7 +130,8 @@ const rootManifest = readJson(join(ROOT, 'package.json'));
 const REPO_URL = 'https://github.com/aycanozarpaci/projectbrain';
 
 writeJson(join(PKG_DIR, 'package.json'), {
-  name: 'projectbrain',
+  // npm refuses the plain name "projectbrain" as too similar to the existing "project-brain".
+  name: '@canozkanozarpaci/projectbrain',
   version,
   description: 'Local-first project memory and coordination for AI coding agents',
   license: 'Apache-2.0',
@@ -139,6 +140,7 @@ writeJson(join(PKG_DIR, 'package.json'), {
   homepage: `${REPO_URL}#readme`,
   bugs: { url: `${REPO_URL}/issues` },
   type: 'module',
+  publishConfig: { access: 'public' },
   bin: { projectbrain: './dist/bin.js' },
   files: ['dist', 'lib', 'build.json', 'README.md', 'LICENSE', 'NOTICE', 'OFL-BeVietnamPro.txt'],
   engines: rootManifest.engines,

@@ -25,11 +25,12 @@ It is not a coding agent. It is the notebook your agents share, with you as the 
 You need **Node.js 24 or later** on Windows, macOS or Linux (x64 or arm64). The SQLite driver ships prebuilt binaries for these platforms, so nothing is compiled during install.
 
 ```sh
-npm install -g projectbrain
+npm install -g @canozkanozarpaci/projectbrain
 projectbrain --help
 ```
+The package is published under a scope; the command it installs is `projectbrain`.
 
-To try it without installing, run any command through npx, for example `npx projectbrain init`. Connecting agents needs the global install: agents start ProjectBrain from a fixed path, and npx runs it from a temporary cache that npm may clear. `projectbrain agents install` refuses to run from npx for that reason.
+To try it without installing, run any command through npx, for example `npx @canozkanozarpaci/projectbrain init`. Connecting agents needs the global install: agents start ProjectBrain from a fixed path, and npx runs it from a temporary cache that npm may clear. `projectbrain agents install` refuses to run from npx for that reason.
 
 ## Quick start
 ```sh
@@ -159,7 +160,7 @@ projectbrain agents uninstall --claude --codex         # remove exactly what ins
 
 Each repository gets its own server registration, so an agent sees only the project it works in; a call for another project is refused with `PROJECT_MISMATCH`. The server has seven tools: `pb_get_context`, `pb_get_status`, `pb_task`, `pb_memory`, `pb_decision`, `pb_question` and `pb_request_approval`. None of them can approve, reject or archive anything, and the MCP package cannot import the code that does.
 
-**Updating:** after `npm install -g projectbrain` again, an open dashboard shows "A newer ProjectBrain was installed", and an agent's MCP server asks you to restart the session (in Claude Code, `/mcp` reconnects it). CLI commands and the hook use the new code right away.
+**Updating:** after `npm install -g @canozkanozarpaci/projectbrain` again, an open dashboard shows "A newer ProjectBrain was installed", and an agent's MCP server asks you to restart the session (in Claude Code, `/mcp` reconnects it). CLI commands and the hook use the new code right away.
 
 ### Several projects
 ```sh
@@ -225,7 +226,7 @@ pnpm test           # build, then the Vitest suite
 pnpm typecheck      # also type-checks the tests
 node apps/cli/dist/bin.js --help
 
-pnpm pack:cli       # build release/projectbrain-<version>.tgz: one package, internal packages bundled
+pnpm pack:cli       # build release/canozkanozarpaci-projectbrain-<version>.tgz: one package, internal packages bundled
 pnpm smoke:pack     # install that tarball in an empty folder and run init, context, doctor and the MCP server
 ```
 CI runs the tests on Linux, Windows and macOS and the package check on Linux and Windows.

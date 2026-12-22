@@ -4,25 +4,7 @@
 
 ![The ProjectBrain dashboard: what waits for you, the work in progress and the agents on it](docs/screenshots/overview.png)
 
-- **One memory for every agent and session.** Switch from Claude Code to Codex, or start a fresh session tomorrow, and the agent starts with the same rules, decisions and notes instead of rediscovering the repository.
-- **You stay in charge.** Agents can read everything and propose anything. Rules, decisions, memory, imported plans and reviews become active only when a person approves them in a terminal or in a browser session started from one. No agent tool can approve anything.
-- **Work you can check.** Tasks have acceptance criteria, evidence, dependencies and an optional human review before they count as done.
-- **Local-first.** One SQLite file per repository. No account, no cloud, no telemetry. ProjectBrain calls no LLM, and nothing leaves your machine.
-
-It is not a coding agent. It is the notebook your agents share, with you as the editor.
-
-## Contents
-- [At a glance](#at-a-glance)
-- [Install](#install)
-- [Quick start](#quick-start)
-- [How it works](#how-it-works)
-- [The dashboard](#the-dashboard)
-- [Command guide](#command-guide)
-- [Safety and privacy](#safety-and-privacy)
-- [Development](#development)
-- [License](#license)
-
-## At a glance
+## Who is it for, and what does it do?
 
 | | |
 |---|---|
@@ -46,6 +28,26 @@ What that means for you:
 | **already have a plan in documents** | takes over phases, tasks and decisions as one package that you approve |
 
 It is not the right tool for a team that needs a shared server: every person has their own memory on their own computer. It also does not write code or run agents for you.
+
+## What you can count on
+- **One memory for every agent and session.** Switch from Claude Code to Codex, or start a fresh session tomorrow, and the agent starts with the same rules, decisions and notes instead of rediscovering the repository.
+- **You stay in charge.** Agents can read everything and propose anything. Rules, decisions, memory, imported plans and reviews become active only when a person approves them in a terminal or in a browser session started from one. No agent tool can approve anything.
+- **Work you can check.** Tasks have acceptance criteria, evidence, dependencies and an optional human review before they count as done.
+- **Local-first.** One SQLite file per repository. No account, no cloud, no telemetry. ProjectBrain calls no LLM, and nothing leaves your machine.
+
+It is not a coding agent. It is the notebook your agents share, with you as the editor.
+
+## Contents
+- [Who is it for, and what does it do?](#who-is-it-for-and-what-does-it-do)
+- [What you can count on](#what-you-can-count-on)
+- [Install](#install)
+- [Quick start](#quick-start)
+- [How it works](#how-it-works)
+- [The dashboard](#the-dashboard)
+- [Command guide](#command-guide)
+- [Safety and privacy](#safety-and-privacy)
+- [Development](#development)
+- [License](#license)
 
 ## Install
 You need **Node.js 24 or later** on Windows, macOS or Linux (x64 or arm64). The SQLite driver ships prebuilt binaries for these platforms, so nothing is compiled during install.

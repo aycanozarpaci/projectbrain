@@ -1,6 +1,7 @@
 import { and, asc, desc, eq, inArray } from 'drizzle-orm';
 import { tables } from '@projectbrain/db';
 import {
+  canonicalJson,
   formatRef,
   LIFECYCLE_STATUSES,
   PbError,
@@ -16,6 +17,7 @@ import type { ProjectContext } from './context.js';
 import { getLifecycleRow } from './memory-store.js';
 import { getImport } from './imports.js';
 import { getTaskDetail } from './tasks.js';
+import { sha256 } from './util.js';
 import { approvalView, decisionView, memoryView, ruleView } from './views.js';
 
 /** Statuses shown by default: what is current or waiting for a decision. */
@@ -87,6 +89,8 @@ export interface ApprovalDetail {
   target: DecisionView | RuleView | MemoryView | TaskDetail | ImportView;
   /** For a superseding decision: the decision it would replace. */
   replaces: DecisionView | null;
+  /** For a memory entry proposed with the key of a stale one: the entry it would replace. */
+  replacesMemory: MemoryView | null;
 }
 
 export function getApproval(ctx: ProjectContext, id: number): ApprovalDetail {
@@ -97,17 +101,29 @@ export function getApproval(ctx: ProjectContext, id: number): ApprovalDetail {
     case 'decision': {
       const target = getDecision(ctx, row.targetId);
       const replaces = target.supersedes === null ? null : getDecision(ctx, Number(target.supersedes.slice(2)));
-      return { approval, target, replaces };
+      return { approval, target, replaces, replacesMemory: null };
     }
     case 'rule':
-      return { approval, target: getRule(ctx, row.targetId), replaces: null };
-    case 'memory':
-      return { approval, target: getMemoryEntry(ctx, row.targetId), replaces: null };
+      return { approval, target: getRule(ctx, row.targetId), replaces: null, replacesMemory: null };
+    case 'memory': {
+      const target = getMemoryEntry(ctx, row.targetId);
+      return { approval, target, replaces: null, replacesMemory: target.replaces === null ? null : getMemoryEntry(ctx, Number(target.replaces.slice(2))) };
+    }
     case 'task':
-      return { approval, target: getTaskDetail(ctx, row.targetId), replaces: null };
+      return { approval, target: getTaskDetail(ctx, row.targetId), replaces: null, replacesMemory: null };
     case 'import':
-      return { approval, target: getImport(ctx, row.targetId), replaces: null };
+      return { approval, target: getImport(ctx, row.targetId), replaces: null, replacesMemory: null };
   }
+}
+
+/**
+ * Identifies exactly what a screen showed for a request: its content and the state it depends on,
+ * such as the status of the tasks an import touches. Compute it from the same detail the screen is
+ * made of; `approve` refuses when the request does not look like that any more. Tasks that wait
+ * for a reviewed task are left out: they change on their own and approving does not touch them.
+ */
+export function approvalDigest(d: ApprovalDetail): string {
+  return sha256(canonicalJson('gate' in d.target ? { ...d, target: { ...d.target, dependents: [] } } : d));
 }
 
 export interface EventView {
@@ -116,6 +132,16 @@ export interface EventView {
   actor: string;
   payload: unknown;
   createdAt: string;
+}
+
+export function eventView(r: typeof tables.events.$inferSelect): EventView {
+  let payload: unknown;
+  try {
+    payload = JSON.parse(r.payload);
+  } catch {
+    payload = r.payload;
+  }
+  return { seq: r.seq, type: r.type, actor: r.actor, payload, createdAt: r.createdAt };
 }
 
 /** The newest journal events first. Read-only. */
@@ -129,13 +155,5 @@ export function listEvents(ctx: ProjectContext, opts: { limit?: number } = {}): 
     .orderBy(desc(e.seq))
     .limit(limit)
     .all()
-    .map((r) => {
-      let payload: unknown;
-      try {
-        payload = JSON.parse(r.payload);
-      } catch {
-        payload = r.payload;
-      }
-      return { seq: r.seq, type: r.type, actor: r.actor, payload, createdAt: r.createdAt };
-    });
+    .map(eventView);
 }

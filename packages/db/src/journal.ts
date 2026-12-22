@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { and, asc, eq, gt } from 'drizzle-orm';
+import { and, asc, eq, gt, sql } from 'drizzle-orm';
 import { canonicalJson, PbError, type JournalReport, msg } from '@projectbrain/shared';
 import type { Executor } from './connection.js';
 import { events, GENESIS_HASH, projects } from './schema.js';
@@ -31,10 +31,12 @@ export function computeEventHash(
 }
 
 /**
- * Appends an event and moves the journal head. Call inside the same transaction as the
- * change the event describes.
+ * Appends events in this order and moves the journal head once. Call inside the same transaction
+ * as the changes the events describe. The statement is prepared once, because building its text
+ * again for each of thousands of events would keep other writers waiting.
  */
-export function appendEvent(tx: Executor, projectId: number, e: NewEvent, now: string): EventRecord {
+export function appendEvents(tx: Executor, projectId: number, list: readonly NewEvent[], now: string): EventRecord[] {
+  if (list.length === 0) return [];
   const head = tx
     .select({ seq: projects.journalHeadSeq, hash: projects.journalHeadHash })
     .from(projects)
@@ -42,18 +44,30 @@ export function appendEvent(tx: Executor, projectId: number, e: NewEvent, now: s
     .get();
   if (head === undefined) throw new PbError('NOT_FOUND', msg('project {id} does not exist', { id: projectId }));
 
-  const payload = canonicalJson(e.payload);
-  const hash = computeEventHash(head.hash, { type: e.type, actor: e.actor, payload, createdAt: now });
-  const row = tx
+  const v = sql.placeholder;
+  const insert = tx
     .insert(events)
-    .values({ projectId, type: e.type, actor: e.actor, payload, createdAt: now, prevHash: head.hash, hash })
+    .values({ projectId, type: v('type'), actor: v('actor'), payload: v('payload'), createdAt: now, prevHash: v('prevHash'), hash: v('hash') })
     .returning()
-    .get();
+    .prepare();
+  let prevHash = head.hash;
+  const rows = list.map((e) => {
+    const payload = canonicalJson(e.payload);
+    const hash = computeEventHash(prevHash, { type: e.type, actor: e.actor, payload, createdAt: now });
+    const row = insert.get({ type: e.type, actor: e.actor, payload, prevHash, hash });
+    prevHash = hash;
+    return row;
+  });
   tx.update(projects)
-    .set({ journalHeadSeq: row.seq, journalHeadHash: hash })
+    .set({ journalHeadSeq: rows.at(-1)!.seq, journalHeadHash: prevHash })
     .where(eq(projects.id, projectId))
     .run();
-  return row;
+  return rows;
+}
+
+/** Appends one event (see appendEvents). */
+export function appendEvent(tx: Executor, projectId: number, e: NewEvent, now: string): EventRecord {
+  return appendEvents(tx, projectId, [e], now)[0]!;
 }
 
 /** An event already verified, with the number of events up to it: where a later check resumes. */

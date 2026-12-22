@@ -6,129 +6,106 @@ live in `packages/web/src/style.ts`; this file is the reference, the stylesheet 
 
 ## Where it comes from
 
-The look follows conventions common to modern task-board apps, in light and dark versions, so it
-feels familiar at first sight. What we take from them:
+ProjectBrain is a memory, so the dashboard shows one: a brain drawn from the project's own records.
+Around it stands a dark console on a light (or black) stage, like an instrument in a lit room.
 
-- **The app is a window.** It floats on a softly lit backdrop with large rounded corners and a deep
-  shadow, so it looks like a product, not a web page.
-- A **lane per column, tinted with that column's colour** (pastel in light, a dark wash of the
-  same hue in dark), and **white cards** inside the lanes.
-- Cards with a fixed order: a key and tags, the title, a two-line muted description, a labelled
-  progress bar in the lane's colour, then a hairline and a footer with the avatar and small counts.
-- **Soft tinted tags** (pale background, saturated text), never solid fills.
-- A strong **icon rail** (a solid blue or black strip) next to a light menu of icon-and-label rows.
-- A breadcrumb above a big bold title, the team as overlapping avatars on the right.
-- Dark versions keep the same structure: near-black canvas, lanes washed with their status hue
-  and a thin border of it, cards one step lighter with thin borders, a coloured glow behind.
+- **The brain** (`brain.ts`) is the one thing to remember. One light is one record, or a stated
+  number of them in a large project, so an empty project has a dark brain that fills up as agents
+  work. Each kind of record has a lobe and a colour; what waits for the person is the brain stem.
+  The overview shows all of it, a list page lights only its own lobe, and every project on the
+  home page has its own.
+- **The console**: the rail with the projects and, raised on it, the menu plate. It is dark pine in
+  both themes and has real depth: a light from the upper right, a lit edge, a shadow under it. The
+  current page is a key that is pressed out of the plate.
+- **Page openings** (`.hero`, `.mast`) are dark plates of the same material with a large title.
+- **Filled tiles** (lilac, sky, mint, coral) carry one number each, as large as the tile allows.
+- From modern task boards: a lane per status, tinted with its colour, with cards of a fixed order,
+  and the team as overlapping avatars.
 
 What we leave out: stock photos as avatars, priority labels (ProjectBrain tasks have no
-priority), "Ask AI" panels.
+priority), "Ask AI" panels, decoration that says nothing about the project.
 
 ## Principles for ProjectBrain
 
-1. **Work first.** The overview opens with what agents are doing and what waits for the person,
-   shown as lanes of task cards. No metric tiles: a number without its items is not actionable.
-2. **One accent.** Blue is for links, buttons, focus and the current menu row. Status has its own
-   colours (below) and they mean the same thing on every page.
-3. **Tint steps, not boxes.** backdrop → window → status-tinted lane → card. Side information
-   sits in one quiet panel with hairline sections, not a stack of separate cards.
-4. **Settings live in Settings.** The rail foot holds one theme button (light ↔ dark) and the
-   settings link. Language and "follow the system" are chosen on the settings page.
-5. **No scripts, nothing from the network.** Every interaction is a link or a form; dialogs are
-   server-rendered pages; live refresh is a meta refresh. The typeface is served by the dashboard
-   itself (`font-src 'self'`). Widths come from classes (`w0..w100`).
+1. **Yellow means "your turn".** `--signal` is used for one thing: something waits for the person,
+   and the button that settles it. Other buttons, links and focus use the ink colour, and no lobe,
+   lane or tile is yellow, so nothing competes with it.
+2. **A page says what it is.** Every page has one plain sentence under its title; memory, handoff
+   notes and token use also show in three short parts how they work.
+3. **Often used in sight, the rest on demand.** A long list shows its status tabs and a search box.
+   Other filters open behind one button and show as chips once they are on.
+4. **A page at a time.** Lists come from the database in pages of 25, 50, 100 or 200.
+5. **No invented progress.** Evidence usually arrives at the end, so a percentage would sit at 0
+   and jump to 100. Cards show one mark per acceptance criterion and the last step; the task page
+   shows the stages a task really went through, with who and when.
+6. **Tint steps, not boxes.** Tinted ground, white cards, hairlines inside a card; never a card in a
+   card. Board lanes are one flat tint of their status.
+7. **No scripts, nothing from the network.** Every interaction is a link, a form, `<details>` or
+   a checkbox. The CSP forbids inline styles, so sizes that depend on data come from classes
+   (`w0..w100`, `h0..h100`) or SVG attributes.
 
 ## Tokens
 
-### Colour
+The values are at the top of `packages/web/src/style.ts` (`LIGHT` and `DARK`); this is what they are for.
 
-| Token | Light | Dark | Use |
-|---|---|---|---|
-| `--backdrop` + `--glow-a/b/c` | `#e4e8ef`, blue / violet / sky glows | `#040507`, indigo / magenta / sky glows | behind the window |
-| `--canvas` | `#f8f9fb` | `#0c0e12` | the window |
-| `--panel` | `#ffffff` | `#161920` | cards, menu, dialogs |
-| `--rail` / `--rail-2` | `#121633` / `#1a1f45` (navy) | `#07080b` / `#0b0d12` | the project rail, a vertical gradient |
-| `--sunken` | `#f2f4f7` | `#14171d` | inputs, code, count pills |
-| `--hover` | `#eef1f6` | `#1c2029` | row hover |
-| `--ink` / `--ink-2` / `--muted` / `--faint` | `#0e1424` / `#39435a` / `#69728a` / `#a0a7b8` | `#f2f4f8` / `#c8cdd8` / `#8e96a7` / `#5f6778` | text levels |
-| `--line` / `--line-strong` / `--card-line` | `#e8ebf0` / `#d5dae3` / `#e6e9f0` | `#1f232b` / `#2e333e` / `#252a33` | hairlines, control borders, card borders |
-| `--accent` / `--accent-2` | `#3a5bff` / `#7a4dff` | `#8197ff` / `#b18cff` | links, buttons, focus; the logo runs from one to the other |
+| Token | Use |
+|---|---|
+| `--night`, `--console`, `--plate` | page openings, rail, menu plate; each ends in a solid colour, so text stays readable without the gradient |
+| `--stage` | the light behind the page, over `--canvas` |
+| `--h-<kind>` | a kind of record: its lobe, its menu icon, its legend; on dark ground only |
+| `--on-night`, `--on-night-2`, `--block-ink` | text on the dark plates and on the filled tiles |
+| `--canvas`, `--panel`, `--lane`, `--sunken` | page, cards, quiet areas, code and inputs |
+| `--ink`, `--ink-2`, `--muted`, `--faint` | text levels, all at least 4.5:1 on their ground |
+| `--line`, `--line-strong` | hairlines, control borders |
+| `--signal` and `--signal-*` | waits for the person |
+| `--ok`, `--bad`, `--info` | states, always next to a word |
+| `--s-<status>`, `--l-<status>` | a task status: its mark and its lane |
+| `--c1`, `--c2`, `--c3` | chart series, in this order; checked for colour-blind readers in both themes |
+| `--c4` … `--c8` | parts of a whole, always with a legend that names them |
 
-Task statuses each have one hue (`--s-<status>`), used for the lane, its icon and count, the
-status pill and the card's progress bar:
+**Color choice.** The stylesheet is written in pine. The six other colors of Settings are made from it
+(`colors.ts`): write a green of the material in the stylesheet and it follows; a color that means
+something belongs in a `--h-`, `--ok`, `--s-`, `--l-` or `--c1` token or in a `.tile` rule, which stay.
 
-| Status | Light | Dark | Icon |
-|---|---|---|---|
-| backlog | `#7c5cdb` violet | `#a78bfa` | circle-dashed |
-| ready | `#2f6fe4` blue | `#6ea0ff` | circle |
-| in progress | `#e8770e` orange | `#fb9a4b` | loader |
-| in review | `#0b98b3` teal | `#2fc6dd` | eye |
-| done | `#1e9a52` green | `#4fd486` | circle-check |
-| blocked | `#d93a3a` red | `#f47c7c` | ban |
+**Type.** Be Vietnam Pro 400 / 500 / 600 / 700, bundled as WOFF2 subsets (SIL OFL 1.1) and served at
+`/fonts/<weight>.woff2`. Sizes: 12 (axis, counts), 13 (secondary), 14 (body), 15-16 (titles in
+lists), 18-20 (sections), 34 and more (page titles, tile numbers), up to 64 (the overview's sentence). Nothing under 12 px, sentence case, tabular figures.
 
-A lane is the hue mixed into the canvas (11 % over white in light, 12 % over the canvas in dark)
-with a 22 % border; text on a tint is the hue darkened (light) or lightened (dark) so it stays
-readable. Other states: **waiting, proposed** amber; **rejected, stale** red; **approved,
-active** green; **notes** violet.
+**Shape.** Radius 6 (tags), 10 (controls), 14 (task cards), 20 (cards and lanes), 26 (console and openings). Spacing steps
+2 4 6 8 12 16 20 24 32 48. The page uses up to 2240 px of a wide window.
 
-### Type
-
-**Be Vietnam Pro** 400 / 500 / 600 / 700, bundled as WOFF2 subsets (Latin, Latin-1, Latin
-Extended-A, so Turkish works; ~97 KB in all; SIL OFL 1.1) and served at `/fonts/<weight>.woff2`.
-Fallbacks: Segoe UI Variable, system-ui. Scale: 11.5 (labels) · 12–13 (meta, secondary) · 14
-(body) · 14.5 (card titles) · 15.5 (sections) · 28/700 (page title, −0.028 em). Sentence case
-everywhere; no all-caps labels. Numbers use tabular figures.
-
-### Shape and space
-
-- Radius: 6 (tags) · 8 (status icons) · 11–12 (menu rows, inputs, buttons) · 14 (task cards)
-  · 16 (cards) · 18 (panels) · 20 (lanes) · 26 (the window).
-- Spacing steps: 4 · 8 · 12 · 16 · 24 · 36. Card padding 14/16, lane padding 10, page gutter 36.
-  The window sits 22 px from the edges of the browser.
-- Shadow: soft on cards, a lift (`--shadow-lift`) on hover, a deep `--shadow-window` under the
-  window. Under 860 px wide the window becomes the page again (no frame, the rail turns into a
-  top strip).
+**Time.** Within 24 hours as how long ago ("10 minutes ago"), after that as date and time; the full time is
+always in the tooltip (`time()` in `shell.ts`).
 
 ## Components
 
-- **Window** (`.app`): rounded 26, 22 px from the browser edges, `overflow: hidden`; the content
-  scrolls inside (`.frame`), so the rail and the menu stay put. Light comes from inside the window:
-  soft auras (`--aura-a/b/c`) behind the header that stay while the page scrolls, under a
-  see-through blurred top bar.
-- **Glass** (dark): cards, panels, the timeline and the project card carry a faint top highlight
-  (`--surface-hi`), so surfaces catch light instead of reading as flat grey.
-- **Rail** (`nav.rail`): the navy gradient strip; the logo is a gradient tile; projects are
-  rounded-square avatars, the current one ringed in white with a white bar on the left;
-  red badges for what waits for you.
-- **Menu** (`.pnav`): the project as a small bordered card at the top, then 38 px rows with
-  icon, label and count; the current row is `--accent-soft` with accent text and icon. At its
-  foot, the **savings card** (`.pnav-spot`): the one bright surface of the app, a blue-violet
-  gradient with the tokens ProjectBrain saved this project's agents; it links to the savings page.
-- **Empty state** (`.idle`): when nothing is in progress the overview shows one card with a
-  gradient icon tile, a sentence and a button to the board, not a row of empty lanes.
-- **Recent activity** (`.timeline`): under the current work, the last eight meaningful journal
-  events (tasks created, moved, evidence, handoff notes, decisions and rules proposed or decided,
-  stale memory) with the status-coloured icon tile, who did it, the ref as a chip and the title of
-  what it touched. Scans and captures stay on the journal page.
-- **Page header**: breadcrumb, a 28 px title, the project's agents as overlapping avatars
-  (`.crew`) on the right.
-- **Lane** (`.col`): tinted with its status hue, radius 20; the header has the status icon in a
-  tinted tile, the name and a tinted count pill; an empty lane has a dashed outline.
-- **Task card** (`.task`): radius 14, padding 14/16; the task key and tags, title, two-line
-  description, progress bar, hairline, footer (agent avatar and name, updated time). On hover it
-  rises 2 px, the border takes the lane's hue and the shadow deepens.
-- **Progress bar** (`.task-progress`): "Progress" and the percentage above a 6 px bar in the
-  lane's hue; the width comes from a `w*` class.
-- **Agent marks** (`.av.brand`): known agents show their brand mark in white on a tile of the
-  brand colour (Claude orange, Gemini gradient, Cursor and Copilot black, Codex a terminal glyph…),
-  sized like the letter avatars; unknown agents keep the letter avatar.
-- **Working now**: a card whose agent is active gets a 3 px green ring and a "Working now" pill
-  with a pulsing green dot in its footer; the agents panel shows the same dot next to the task.
-- **Tag / pill**: radius 6, 11.5–12 px, 600, tinted background with status text colour.
-- **Side panel** (`.panel`): one card with sections divided by hairlines.
-- **Buttons and fields**: 38 px, radius 10–12; the search button is ink-filled, the filter
-  button accent-filled.
-- **Theme button**: one icon button; it shows the theme you would switch to. In "follow the
-  system" mode the page carries both links and CSS shows the one that fits the system scheme.
-- **Motion**: only in answer to the pointer (card lift, rail avatar), 180 ms; off with
-  `prefers-reduced-motion`.
+| Part | Where |
+|---|---|
+| Frame, menu, dialogs, `time()`, avatars | `shell.ts` |
+| Status tabs, search, filter panel, chips, pager | `lists.ts` |
+| Column chart, ranked bars, split bar, ring, activity map | `charts.ts` |
+| Tables and record pages, questions, notes, journal | `records.ts` |
+| Token use, health, settings | `savings.ts`, `health.ts`, `settings.ts` |
+| Overview, approvals, phases, board, tasks | `pages.ts` |
+| The brain: its model, its view, its style | `brain.ts` |
+| The other colors of the stylesheet | `colors.ts` |
+
+- **Charts** are drawn on the server with `d3-shape` and `d3-array`. Bars are at most 24 px wide with
+  rounded ends, the grid is a hairline, two or more series have a legend, and each day shows its
+  values on hover and on keyboard focus. The numbers are always on the page as text too.
+- **Record tables** make the whole row the link of its title. On a phone the columns marked `opt` go away.
+- **Approvals** have one switch that folds or opens the texts of all requests. While they are folded
+  there is no "approve all".
+- **The opening of the overview** is one sentence on what agents did since this browser's last visit,
+  the one thing to do next, and the brain with its legend. Further down, the activity map of the last six months; each day opens the journal of that day.
+- **How tokens are measured** is acted out in three scenes that play once. The "Play again" checkbox
+  switches between two names of the same animation, which restarts it without a script.
+- **The brain is flat SVG slices** stacked with CSS 3D transforms, drawn on the server and the same
+  for the same records. It sways slowly and is hidden from screen readers; the legend says the same.
+- **A question** is a card with its own answer box. An answered one reads as a thread, and under the
+  answer stands who has read it. Right after sending, the page looks a few times by itself.
+- **Motion** is the brain's sway, the token scenes, and the change from page to page (view
+  transitions: the lit key slides to its new place, the opening changes over). Everything else only
+  answers the pointer. All of it is off with `prefers-reduced-motion`.
+- **Contrast** is measured against the pixels behind the text, since text stands on gradients: at
+  least 4.5:1 in both themes, on wide and phone screens.

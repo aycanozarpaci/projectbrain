@@ -203,7 +203,7 @@ describe('projectbrain mcp (real stdio process)', () => {
 
     const transport = new StdioClientTransport({
       command: process.execPath,
-      args: [BIN, 'mcp', '--root', root, '--agent', 'claude-code'],
+      args: [BIN, 'mcp', '--root', root, '--agent', 'claude-code', '--home', process.env.PROJECTBRAIN_HOME!],
       stderr: 'pipe',
     });
     let stderr = '';

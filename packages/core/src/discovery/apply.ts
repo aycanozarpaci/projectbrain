@@ -1,10 +1,12 @@
-import { and, eq, inArray, like } from 'drizzle-orm';
+import { and, eq, inArray, like, notLike } from 'drizzle-orm';
 import { appendEvent, tables, type Executor } from '@projectbrain/db';
 import { canonicalJson, formatRef } from '@projectbrain/shared';
 import { transitionMemory } from '../memory-store.js';
 import { updateVersioned } from '../versioning.js';
 import { renderRecord } from '../record-language.js';
+import { NOT_DETECTED } from '../freshness.js';
 import type { DiscoveryResult } from './run.js';
+import { cleanVersions } from './stored-versions.js';
 
 export interface ApplyCounts {
   captured: number;
@@ -28,6 +30,8 @@ export function applyDiscovery(tx: Executor, projectId: number, result: Discover
   const sf = tables.sourceFiles;
   const me = tables.memoryEntries;
   const ms = tables.memorySources;
+
+  cleanVersions(tx, projectId, now);
 
   // 1. Upsert the sources discovery read.
   const sourceIds = new Map<string, { id: number; sha256: string | null }>();
@@ -70,6 +74,18 @@ export function applyDiscovery(tx: Executor, projectId: number, result: Discover
       .map((r) => [r.factKey as string, r]),
   );
 
+  // An older version let agents use keys that belong to discovery. Such an entry keeps its text and
+  // its status; only the key goes back, so that both can be kept.
+  const taken = new Map(
+    tx
+      .select()
+      .from(me)
+      .where(and(eq(me.projectId, projectId), notLike(me.provenance, 'discovery:%'), inArray(me.lifecycleStatus, ['proposed', 'active', 'stale'])))
+      .all()
+      .filter((r) => r.factKey !== null)
+      .map((r) => [r.factKey as string, r]),
+  );
+
   const insertFact = (f: DiscoveryResult['facts'][number]): number => {
     const row = tx
       .insert(me)
@@ -100,6 +116,11 @@ export function applyDiscovery(tx: Executor, projectId: number, result: Discover
 
   // 3. Reconcile each fact.
   for (const f of facts) {
+    const other = taken.get(f.key);
+    if (other !== undefined) {
+      updateVersioned(tx, me, 'memory', other.id, other.version, { factKey: null, updatedAt: now });
+      appendEvent(tx, projectId, { type: 'memory.key_released', actor: ACTOR, payload: { ref: formatRef('memory', other.id), key: f.key } }, now);
+    }
     const existing = live.get(f.key);
     live.delete(f.key);
     const value = canonicalJson(f.value);
@@ -150,6 +171,8 @@ export function applyDiscovery(tx: Executor, projectId: number, result: Discover
 
   // 4. Facts that are no longer produced become stale (not deleted, not "false").
   for (const entry of live.values()) {
+    // The same source without the fact: the freshness check must not take it for unchanged.
+    tx.update(ms).set({ sha256AtCapture: NOT_DETECTED }).where(eq(ms.memoryId, entry.id)).run();
     if (entry.lifecycleStatus !== 'active') continue;
     transitionMemory(tx, entry, 'stale', {
       actor: ACTOR,

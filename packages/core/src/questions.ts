@@ -66,13 +66,18 @@ export function answerQuestion(ctx: ProjectContext, id: number, input: unknown, 
   return writeTransaction(ctx.db, (tx) => {
     const row = getQuestionRow(tx, ctx.projectId, id);
     if (row.status === 'closed') throw new PbError('INVALID_STATE', msg('{ref} is closed', { ref: formatRef('question', id) }));
+    if (row.status === 'answered' && actor.startsWith('agent:') && !row.answeredBy?.startsWith('agent:')) {
+      throw new PbError('INVALID_STATE', msg('{ref} was answered by a person; only a person can change that answer', { ref: formatRef('question', id) }));
+    }
     updateVersioned(tx, tables.questions, 'question', id, expectedVersion, {
       status: 'answered',
       answer: data.answer,
       answeredBy: actor,
       updatedAt: now,
     });
-    appendEvent(tx, ctx.projectId, { type: 'question.answered', actor, payload: { ref: formatRef('question', id) } }, now);
+    // A replaced answer stays readable in the journal.
+    const previous = row.status === 'answered' ? { previous: { answer: row.answer, by: row.answeredBy } } : {};
+    appendEvent(tx, ctx.projectId, { type: 'question.answered', actor, payload: { ref: formatRef('question', id), ...previous } }, now);
     return questionView(getQuestionRow(tx, ctx.projectId, id));
   });
 }

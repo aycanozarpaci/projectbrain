@@ -1,4 +1,4 @@
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -6,7 +6,7 @@ import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { afterEach, describe, expect, it } from 'vitest';
-import { openDatabase } from '../src/connection.js';
+import { BACKUP_FILE, openDatabase } from '../src/connection.js';
 
 const MIGRATIONS = fileURLToPath(new URL('../migrations', import.meta.url));
 
@@ -48,6 +48,47 @@ describe('database upgrades', () => {
     } finally {
       conn.close();
     }
+  });
+
+  it('keeps one copy of the database from before the upgrade', () => {
+    dir = mkdtempSync(join(tmpdir(), 'pb-upgrade-'));
+    const file = join(dir, 'brain.db');
+    const backup = join(dir, BACKUP_FILE);
+    const old = new Database(file);
+    migrate(drizzle(old), { migrationsFolder: migrationsUpTo(dir, 4) });
+    old.prepare("INSERT INTO projects (name, created_at) VALUES ('app', '2026-01-01T00:00:00.000Z')").run();
+    old.close();
+    writeFileSync(backup, 'left by an earlier upgrade');
+
+    openDatabase(file).close();
+    const read = () => {
+      const copy = new Database(backup, { readonly: true });
+      try {
+        return { name: copy.prepare('SELECT name FROM projects').pluck().get(), migrations: copy.prepare('SELECT count(*) FROM __drizzle_migrations').pluck().get() };
+      } finally {
+        copy.close();
+      }
+    };
+    expect(read()).toEqual({ name: 'app', migrations: 4 });
+    // Opening it again changes nothing, so the copy stays the one from before the upgrade.
+    openDatabase(file).close();
+    expect(read()).toEqual({ name: 'app', migrations: 4 });
+    expect(readdirSync(dir).filter((f) => f.startsWith('brain.') && f.includes('upgrade'))).toEqual([BACKUP_FILE]);
+  });
+
+  it('makes no copy for a new database', () => {
+    dir = mkdtempSync(join(tmpdir(), 'pb-upgrade-'));
+    openDatabase(join(dir, 'brain.db')).close();
+    expect(existsSync(join(dir, BACKUP_FILE))).toBe(false);
+  });
+
+  it('does not open a database of a newer ProjectBrain', () => {
+    dir = mkdtempSync(join(tmpdir(), 'pb-upgrade-'));
+    const file = join(dir, 'brain.db');
+    const conn = openDatabase(file);
+    conn.sqlite.prepare("INSERT INTO __drizzle_migrations (hash, created_at) VALUES ('later', 9999999999999)").run();
+    conn.close();
+    expect(() => openDatabase(file)).toThrow(/newer version of ProjectBrain/);
   });
 
   it('gives projects created before Sprint 5 a unique uid', () => {

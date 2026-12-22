@@ -3,11 +3,14 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from 'node:net';
 import {
   agentActivity,
+  answerQuestion,
+  answerReaders,
   claudeConfigFile,
   databaseInfo,
   registryPath,
   settingsPath,
   getApproval,
+  getQuestion,
   getSummary,
   languageFromAcceptHeader,
   LANGUAGES,
@@ -17,25 +20,31 @@ import {
   projectbrainHome,
   readSettingsOrDefaults,
   THEMES,
+  COLORS,
   tokenSavings,
   type Language,
   type ProjectContext,
   type Theme,
+  type Color,
 } from '@projectbrain/core';
-import { isPbError, parseRef, type ApprovalView } from '@projectbrain/shared';
+import { isPbError, parseRef, PbError, type ApprovalView } from '@projectbrain/shared';
 import { html, type Html } from './html.js';
 import { M, useLanguage } from './i18n.js';
 import {
+  approvalPage,
   approvalsPage,
   errorDialog,
   mandatoryDialog,
   rejectDialog,
+  decisionPage,
   decisionsPage,
   healthPage,
   homePage,
   journalPage,
   layout,
+  memoryEntryPage,
   memoryPage,
+  notePage,
   notesPage,
   notFound,
   overviewPage,
@@ -43,8 +52,11 @@ import {
   phasesPage,
   connectWizard,
   parseConnect,
+  parseSection,
   type ConnectEnv,
+  questionPage,
   questionsPage,
+  rulePage,
   rulesPage,
   savingsPage,
   searchPage,
@@ -58,13 +70,18 @@ import {
   type ApprovalPanel,
   type ListedProject,
   type ProjectLink,
+  type ShownRequests,
   useView,
 } from './pages.js';
+import { lobeCounts } from './shell.js';
+import { styleIn } from './colors.js';
 import { STYLE } from './style.js';
 import { fontFile } from './fonts.js';
 
 export const DEFAULT_UI_PORT = 7999;
 export const UI_HOST = '127.0.0.1';
+/** Who the journal names for an answer given on the questions page: the person at this dashboard. */
+const UI_ACTOR = 'ui:user';
 
 /**
  * Approving in the browser. The web package cannot approve anything by itself: the CLI passes
@@ -74,7 +91,8 @@ export const UI_HOST = '127.0.0.1';
 export interface UiApprovals {
   /** One-time token for /session/<token>; it sets the session cookie. */
   signInToken: string;
-  approve(ctx: ProjectContext, approvalId: number, code: string): ApprovalView;
+  /** `shown` is the approvalDigest of what the page showed; anything else is refused. */
+  approve(ctx: ProjectContext, approvalId: number, code: string, shown: string): ApprovalView;
   reject(ctx: ProjectContext, approvalId: number, reason: string, code: string): ApprovalView;
 }
 
@@ -131,7 +149,36 @@ export function allowedHost(host: string | undefined, port: number): boolean {
 const SESSION_COOKIE = 'pb_session';
 const LANG_COOKIE = 'pb_lang';
 const THEME_COOKIE = 'pb_theme';
+const COLOR_COOKIE = 'pb_color';
 const LIVE_COOKIE = 'pb_live';
+/** How often the page of an answer just sent looks, every two seconds, whether an agent has read it. */
+const ANSWER_LOOKS = 10;
+/** The texts under waiting requests start folded in this browser. */
+const FOLD_COOKIE = 'pb_fold';
+/** Plus the start of a project's uid: when this browser saw its overview, for "while you were away". */
+const SEEN_COOKIE = 'pb_seen_';
+/** Looking again within this time is still the same visit. */
+const VISIT_GAP_MS = 30 * 60_000;
+
+interface Preferences {
+  language: Language;
+  theme: Theme;
+  color: Color;
+  live: boolean;
+  folded: boolean;
+}
+
+/**
+ * A browser's visits to one project, kept in a cookie as "<end of the last visit>.<latest look>".
+ * A look long after the latest one starts a new visit, and the one before it becomes the last.
+ */
+export function nextVisit(value: string | null, now: number): { since: string | null; cookie: string } {
+  const m = /^(\d{1,15})\.(\d{1,15})$/.exec(value ?? '');
+  let last = m ? Number(m[1]) : 0;
+  const latest = m ? Number(m[2]) : 0;
+  if (latest > 0 && latest <= now && now - latest > VISIT_GAP_MS) last = latest;
+  return { since: last > 0 && last <= now ? new Date(last).toISOString() : null, cookie: `${last}.${now}` };
+}
 const PREF_MAX_AGE = 365 * 24 * 3600;
 const CHALLENGE_TTL_MS = 10 * 60 * 1000;
 const MAX_BODY = 8 * 1024;
@@ -152,7 +199,9 @@ interface Challenge {
   session: string;
   uid: string;
   /** The pending requests the form showed; only these can be decided with it. */
-  refs: string[];
+  shown: ShownRequests;
+  /** The form was the dialog that names the mandatory rules. Kept here, since a form field could claim it without the dialog. */
+  rulesNamed: boolean;
   /** Passed to the trusted core as the confirmation; the person never types it. */
   code: string;
   expires: number;
@@ -187,8 +236,11 @@ function summaries(links: ProjectLink[]): Listed[] {
   return links.map((p) => {
     if (!p.available) return { ...p, summary: null };
     try {
-      const { summary, savings, lastAgent } = withOpen(p.root, (ctx) => ({ summary: getSummary(ctx), savings: tokenSavings(ctx, { recent: 0 }), lastAgent: agentActivity(ctx)[0] ?? null }));
-      return { ...p, pending: summary.approvals.pending + summary.questions.blocking, summary, savings, lastAgent };
+      const { summary, savings, lobes, lastAgent } = withOpen(p.root, (ctx) => {
+        const s = getSummary(ctx);
+        return { summary: s, lobes: lobeCounts(ctx, s), savings: tokenSavings(ctx, { recent: 0 }), lastAgent: agentActivity(ctx)[0] ?? null };
+      });
+      return { ...p, pending: summary.approvals.pending + summary.questions.blocking, summary, savings, lobes, lastAgent };
     } catch (err) {
       return { ...p, summary: null, error: err instanceof Error ? err.message : String(err) };
     }
@@ -219,6 +271,7 @@ export function safeBack(value: string | null): string {
 }
 
 const isLanguage = (v: string | null | undefined): v is Language => v != null && (LANGUAGES as readonly string[]).includes(v);
+const isColor = (v: string | null | undefined): v is Color => v != null && (COLORS as readonly string[]).includes(v);
 const isTheme = (v: string | null | undefined): v is Theme => v != null && (THEMES as readonly string[]).includes(v);
 
 function readBody(req: IncomingMessage): Promise<string | null> {
@@ -275,30 +328,33 @@ export function createUiServer(opts: UiOptions = {}): Server {
     approvals === undefined ? undefined : session === null ? M().server.notSignedInFooter : M().server.signedInFooter;
 
   /** Language: this browser's choice, else the machine's settings, else the browser's languages, else English. */
-  const preferences = (req: IncomingMessage): { language: Language; theme: Theme; live: boolean } => {
+  const preferences = (req: IncomingMessage): Preferences => {
     const settings = readSettingsOrDefaults(home);
     const langCookie = cookie(req, LANG_COOKIE);
     const themeCookie = cookie(req, THEME_COOKIE);
+    const colorCookie = cookie(req, COLOR_COOKIE);
     const header = req.headers['accept-language'];
     return {
       language: isLanguage(langCookie) ? langCookie : (settings.language ?? languageFromAcceptHeader(Array.isArray(header) ? header[0] : header) ?? 'en'),
       theme: isTheme(themeCookie) ? themeCookie : (settings.theme ?? 'auto'),
+      color: isColor(colorCookie) ? colorCookie : (settings.color ?? COLORS[0]),
       live: cookie(req, LIVE_COOKIE) === '1',
+      folded: cookie(req, FOLD_COOKIE) === '1',
     };
   };
 
-  /** A single-use form token for these requests of this project, bound to this session. */
-  const newChallenge = (session: string, uid: string, refs: string[]): string => {
+  /** A single-use form token for these requests of this project, bound to this session. `rulesNamed`: see Challenge. */
+  const newChallenge = (session: string, uid: string, shown: ShownRequests, rulesNamed = false): string => {
     const now = Date.now();
     for (const [id, c] of challenges) if (c.expires < now) challenges.delete(id);
     const id = secret(18);
-    challenges.set(id, { session, uid, refs, code: code(), expires: now + CHALLENGE_TTL_MS });
+    challenges.set(id, { session, uid, shown, rulesNamed, code: code(), expires: now + CHALLENGE_TTL_MS });
     return id;
   };
 
   const panelFor = (session: string | null): ApprovalPanel | undefined => {
     if (approvals === undefined) return undefined;
-    return { signedIn: session !== null, challenge: (p, refs) => newChallenge(session ?? '', p.uid, refs) };
+    return { signedIn: session !== null, challenge: (p, shown) => newChallenge(session ?? '', p.uid, shown) };
   };
 
   /** What Settings shows about this dashboard, the data folders and every project's database. Read-only. */
@@ -314,7 +370,7 @@ export function createUiServer(opts: UiOptions = {}): Server {
       registry: registryPath(home),
       settingsFile: settingsPath(home),
       claudeConfig: connectEnv.claudeConfig,
-      projects: all.map((p) => {
+      projects: () => all.map((p) => {
         if (!p.available) return { name: p.name, uid: p.uid, root: p.root, db: null };
         try {
           return { name: p.name, uid: p.uid, root: p.root, db: withOpen(p.root, databaseInfo) };
@@ -325,12 +381,12 @@ export function createUiServer(opts: UiOptions = {}): Server {
     };
   }
 
-  function route(url: URL, all: Listed[], session: string | null, prefs: { language: Language; theme: Theme; live: boolean }): Page {
+  function route(url: URL, all: Listed[], session: string | null, prefs: Preferences, since: string | null): Page {
     const m = M();
     const segments = url.pathname.split('/').filter(Boolean).map((s) => decodeURIComponent(s));
     if (segments.length === 0) return { status: 200, title: m.common.projects, current: null, body: homePage(all) };
     if (segments.length === 1 && segments[0] === 'settings') {
-      return { status: 200, title: m.settings.title, current: null, body: settingsPage(prefs, safeBack(url.searchParams.get('back')), systemInfo(url, all)) };
+      return { status: 200, title: m.settings.title, current: null, body: settingsPage(prefs, safeBack(url.searchParams.get('back')), systemInfo(url, all), parseSection(url.searchParams.get('section'))) };
     }
     if (segments[0] !== 'p' || segments[1] === undefined) return { status: 404, title: m.common.notFound, current: null, body: notFound(m.common.noSuchPage) };
 
@@ -349,13 +405,12 @@ export function createUiServer(opts: UiOptions = {}): Server {
     const [, , tab = '', item] = segments;
     const panel = panelFor(session);
     // A reload would throw away a half-made selection or an open dialog, so live refresh waits.
-    const deciding = panel?.signedIn === true && (p.pending ?? 0) > 0 && (tab === '' || tab === 'approvals');
+    const deciding = panel?.signedIn === true && (((p.pending ?? 0) > 0 && (tab === '' || tab === 'approvals')) || tab === 'questions');
     const connect = tab === '' ? parseConnect(url.searchParams) : null;
     // The wizard's first step is a form: a reload would undo the person's choice.
-    if (deciding || url.searchParams.has('failed') || connect?.step === 1) useView({ path: `${url.pathname}${url.search}`, live: prefs.live, held: true });
+    if (deciding || url.searchParams.has('failed') || connect?.step === 1) useView({ path: `${url.pathname}${url.search}`, live: prefs.live, held: true, folded: prefs.folded });
     const flash = (() => {
       const done = url.searchParams.get('done');
-      const failed = url.searchParams.get('failed');
       if (done) return html`<div class="card flash" role="status">${done}</div>`;
       return undefined;
     })();
@@ -369,25 +424,35 @@ export function createUiServer(opts: UiOptions = {}): Server {
             panel,
             listLinks(ctx, home).map((l) => ({ ...l, href: all.some((x) => x.uid === l.uid) ? `/p/${l.uid}` : null })),
             connect ? connectWizard(ctx, p, connect, connectEnv) : undefined,
+            since,
           );
         case 'tasks':
           return item === undefined ? tasksPage(ctx, p, parseBoardQuery(url.searchParams)) : taskPage(ctx, p, parseRef(item, 'task').id);
         case 'phases':
-          return item === undefined ? phasesPage(ctx, p) : phasePage(ctx, p, parseRef(item, 'phase').id);
+          return item === undefined ? phasesPage(ctx, p, url.searchParams) : phasePage(ctx, p, parseRef(item, 'phase').id);
         case 'approvals':
-          return approvalsPage(ctx, p, panel, flash, failed ? errorDialog(p, failed) : undefined);
+          if (item !== undefined) return approvalPage(ctx, p, parseRef(item, 'approval').id, panel);
+          return approvalsPage(ctx, p, panel, flash, failed ? errorDialog(p, failed) : undefined, url.searchParams);
         case 'decisions':
-          return decisionsPage(ctx, p);
+          return item === undefined ? decisionsPage(ctx, p, url.searchParams) : decisionPage(ctx, p, parseRef(item, 'decision').id);
         case 'rules':
-          return rulesPage(ctx, p);
+          return item === undefined ? rulesPage(ctx, p, url.searchParams) : rulePage(ctx, p, parseRef(item, 'rule').id);
         case 'memory':
-          return memoryPage(ctx, p, url.searchParams.get('status'));
+          return item === undefined ? memoryPage(ctx, p, url.searchParams) : memoryEntryPage(ctx, p, parseRef(item, 'memory').id);
         case 'questions':
-          return questionsPage(ctx, p);
+          if (item !== undefined) {
+            const id = parseRef(item, 'question').id;
+            const looks = Number(url.searchParams.get('sent') ?? 0);
+            if (looks >= 1 && looks < ANSWER_LOOKS && answerReaders(ctx, id).length === 0) {
+              useView({ path: url.pathname, held: true, folded: prefs.folded, next: `/p/${p.uid}/questions/Q-${id}?sent=${looks + 1}` });
+            }
+            return questionPage(ctx, p, id, panel);
+          }
+          return questionsPage(ctx, p, url.searchParams, panel, failed);
         case 'notes':
-          return notesPage(ctx, p);
+          return item === undefined ? notesPage(ctx, p, url.searchParams) : notePage(ctx, p, parseRef(item, 'handoff').id);
         case 'journal':
-          return journalPage(ctx, p);
+          return journalPage(ctx, p, url.searchParams);
         case 'health':
           return healthPage(ctx, p);
         case 'savings':
@@ -403,12 +468,17 @@ export function createUiServer(opts: UiOptions = {}): Server {
     return { status: 200, title, current: p.uid, body };
   }
 
+  const refuse = (res: ServerResponse) => (status: number, message: string): null => {
+    send(res, status, 'text/plain; charset=utf-8', `${message}\n`, false);
+    return null;
+  };
+
   /**
-   * POST /p/<uid>/approvals from a signed-in session: approve or reject one request, the selected
-   * ones or all that the form showed. Approving a mandatory rule first shows a confirmation page.
+   * The form of a post that a signed-in person sent from a dashboard page; anything else is
+   * answered here and gives null.
    */
-  async function handleDecision(req: IncomingMessage, res: ServerResponse, url: URL, port: number): Promise<void> {
-    const deny = (status: number, message: string) => send(res, status, 'text/plain; charset=utf-8', `${message}\n`, false);
+  async function signedForm(req: IncomingMessage, res: ServerResponse, port: number): Promise<{ session: string; form: URLSearchParams } | null> {
+    const deny = refuse(res);
     // The post must come from a dashboard page: a loopback Origin, or, where a browser hides the
     // origin ("null"), its Sec-Fetch-Site header, which pages cannot set, saying same-origin.
     const origin = req.headers.origin;
@@ -422,7 +492,67 @@ export function createUiServer(opts: UiOptions = {}): Server {
     if (!(req.headers['content-type'] ?? '').startsWith('application/x-www-form-urlencoded')) return deny(415, 'Unsupported content type.');
     const raw = await readBody(req);
     if (raw === null) return deny(413, 'Request too large.');
-    const form = new URLSearchParams(raw);
+    return { session, form: new URLSearchParams(raw) };
+  }
+
+  /** Takes a form token out of use; null when it is not a live one of this session and project. */
+  const takeChallenge = (form: URLSearchParams, session: string, uid: string): Challenge | null => {
+    const id = form.get('challenge') ?? '';
+    const challenge = challenges.get(id);
+    challenges.delete(id);
+    return challenge === undefined || challenge.expires < Date.now() || challenge.session !== session || challenge.uid !== uid ? null : challenge;
+  };
+
+  /**
+   * POST /p/<uid>/questions from a signed-in session: the person's answer to one open question the
+   * form showed. The question must still be the version that was shown, so an answer never lands on
+   * a question that was changed, answered or closed in between.
+   */
+  async function handleAnswer(req: IncomingMessage, res: ServerResponse, url: URL, port: number): Promise<void> {
+    const posted = await signedForm(req, res, port);
+    if (posted === null) return;
+    const { session, form } = posted;
+    const uid = url.pathname.split('/')[2] ?? '';
+    const back = `/p/${uid}/questions`;
+    useLanguage(preferences(req).language);
+    const m = M().ask;
+    const ref = form.get('ref') ?? '';
+    const fail = (message: string) => redirect(res, `${back}?failed=${encodeURIComponent(message)}`);
+    try {
+      const shown = takeChallenge(form, session, uid)?.shown.get(ref);
+      if (shown === undefined) return fail(m.expired);
+      const answer = (form.get('answer') ?? '').replace(/\r\n/g, '\n').trim();
+      if (answer === '') return fail(m.empty);
+      const project = listRegisteredProjects(home).find((p) => p.uid === uid && p.available);
+      if (project === undefined) {
+        refuse(res)(404, 'Unknown project.');
+        return;
+      }
+      withOpen(project.root, (ctx) => {
+        if (ctx.uid !== uid) throw new Error('the project at this path changed');
+        const id = parseRef(ref, 'question').id;
+        if (getQuestion(ctx, id).status !== 'open') throw new PbError('VERSION_CONFLICT', m.changed(ref));
+        answerQuestion(ctx, id, { answer }, Number(shown), UI_ACTOR);
+      });
+      redirect(res, `${back}/${ref}?sent=1`);
+    } catch (err) {
+      fail(isPbError(err) && err.code === 'VERSION_CONFLICT' ? m.changed(ref) : isPbError(err) || err instanceof Error ? err.message : String(err));
+    } finally {
+      useLanguage('en');
+    }
+  }
+
+  /**
+   * POST /p/<uid>/approvals from a signed-in session: approve or reject one request, the selected
+   * ones or all that the form showed. Approving a mandatory rule first shows a confirmation page.
+   * An approval covers what the form showed and nothing else: a request that changed since, or
+   * that the form did not show completely, is not approved.
+   */
+  async function handleDecision(req: IncomingMessage, res: ServerResponse, url: URL, port: number): Promise<void> {
+    const posted = await signedForm(req, res, port);
+    if (posted === null) return;
+    const { session, form } = posted;
+    const deny = refuse(res);
 
     const uid = url.pathname.split('/')[2] ?? '';
     const back = `/p/${uid}/approvals`;
@@ -430,39 +560,43 @@ export function createUiServer(opts: UiOptions = {}): Server {
     useLanguage(prefs.language);
     const m = M().server;
     const fail = (message: string) => redirect(res, `${back}?failed=${encodeURIComponent(`${message} ${m.nothingChanged}`)}`);
-    const challengeId = form.get('challenge') ?? '';
-    const challenge = challenges.get(challengeId);
-    challenges.delete(challengeId);
-    if (challenge === undefined || challenge.expires < Date.now() || challenge.session !== session || challenge.uid !== uid) return fail(m.expired);
+    const challenge = takeChallenge(form, session, uid);
+    if (challenge === null) return fail(m.expired);
 
     const approveValue = form.get('approve');
     const rejectValue = form.get('reject');
     const decision = approveValue !== null ? 'approve' : rejectValue !== null ? 'reject' : null;
     if (decision === null) return fail(m.choose);
     const which = (approveValue ?? rejectValue)!;
-    const refs = which === 'all' ? challenge.refs : which === 'selected' ? [...new Set(form.getAll('ref'))] : [which];
+    const refs = which === 'all' ? [...challenge.shown.keys()].filter((r) => decision === 'reject' || challenge.shown.get(r) !== null) : which === 'selected' ? [...new Set(form.getAll('ref'))] : [which];
     if (refs.length === 0) return fail(m.selectSome);
-    if (refs.some((r) => !challenge.refs.includes(r))) return fail(m.expired);
+    if (refs.some((r) => !challenge.shown.has(r))) return fail(m.expired);
+    const cut = refs.filter((r) => challenge.shown.get(r) === null);
+    if (decision === 'approve' && cut.length > 0) return fail(m.notAllShown(cut.join(', ')));
     const reason = (form.get('reason') ?? '').trim();
 
     const project = listRegisteredProjects(home).find((p) => p.uid === uid && p.available);
-    if (project === undefined || approvals === undefined) return deny(404, 'Unknown project.');
+    if (project === undefined || approvals === undefined) {
+      deny(404, 'Unknown project.');
+      return;
+    }
     const link = () => projectLinks(home).find((l) => l.uid === uid)!;
     try {
       const outcome = withOpen(project.root, (ctx) => {
         if (ctx.uid !== uid) throw new Error('the project at this path changed');
         const items = refs.map((ref) => ({ ref, id: parseRef(ref, 'approval').id }));
-        // A dialog over the approvals page, with a fresh form token for the same requests.
-        const withDialog = (title: string, dialog: (challengeId: string) => Html) => {
+        // A dialog over the approvals page, with a fresh form token for the same requests as the
+        // first form showed them: a change in between is noticed when the dialog is answered.
+        const withDialog = (title: string, dialog: (challengeId: string) => Html, rulesNamed = false) => {
           const link = projectLinks(home).find((l) => l.uid === uid)!;
-          const body = approvalsPage(ctx, link, panelFor(session), undefined, dialog(newChallenge(session, uid, refs)));
+          const body = approvalsPage(ctx, link, panelFor(session), undefined, dialog(newChallenge(session, uid, new Map(refs.map((r) => [r, challenge.shown.get(r) ?? null])), rulesNamed)));
           return { dialogPage: body, title };
         };
         if (decision === 'reject' && reason === '') {
           const views = items.map((i) => getApproval(ctx, i.id).approval);
           return withDialog(m.rejectTitle(refs.length === 1 ? refs[0]! : String(refs.length)), (c) => rejectDialog(link(), views, c));
         }
-        if (decision === 'approve' && form.get('confirmed') !== 'yes') {
+        if (decision === 'approve' && !challenge.rulesNamed) {
           const views = items.map((i) => getApproval(ctx, i.id).approval);
           const mandatory = mandatoryRefs(ctx, views);
           if (mandatory.size > 0) {
@@ -472,23 +606,24 @@ export function createUiServer(opts: UiOptions = {}): Server {
                 const t = getApproval(ctx, parseRef(a.ref, 'approval').id).target;
                 return { ref: a.ref, target: a.target, text: 'text' in t ? t.text : a.summary };
               });
-            return withDialog(m.confirmTitle(rules.length), (c) => mandatoryDialog(link(), refs, rules, c));
+            return withDialog(m.confirmTitle(rules.length), (c) => mandatoryDialog(link(), refs, rules, c), true);
           }
         }
         const done: ApprovalView[] = [];
         const failed: string[] = [];
         for (const i of items) {
           try {
-            done.push(decision === 'approve' ? approvals.approve(ctx, i.id, challenge.code) : approvals.reject(ctx, i.id, reason, challenge.code));
+            done.push(decision === 'approve' ? approvals.approve(ctx, i.id, challenge.code, challenge.shown.get(i.ref) ?? '') : approvals.reject(ctx, i.id, reason, challenge.code));
           } catch (err) {
-            failed.push(m.failedOne(i.ref, isPbError(err) || err instanceof Error ? err.message : String(err)));
+            if (isPbError(err) && err.code === 'APPROVAL_STALE') failed.push(m.stale(i.ref));
+            else failed.push(m.failedOne(i.ref, isPbError(err) || err instanceof Error ? err.message : String(err)));
           }
         }
         return { done, failed };
       });
       if ('dialogPage' in outcome) {
         const links = summaries(projectLinks(home));
-        send(res, 200, 'text/html; charset=utf-8', layout(outcome.title, links, uid, outcome.dialogPage, { footer: footer(session), theme: prefs.theme, path: back, updated: opts.outdated?.() ?? false }).value, false);
+        send(res, 200, 'text/html; charset=utf-8', layout(outcome.title, links, uid, outcome.dialogPage, { footer: footer(session), theme: prefs.theme, color: prefs.color, path: back, updated: opts.outdated?.() ?? false }).value, false);
         return;
       }
       const { done, failed } = outcome;
@@ -519,12 +654,17 @@ export function createUiServer(opts: UiOptions = {}): Server {
       await handleDecision(req, res, url, port);
       return;
     }
+    if (req.method === 'POST' && approvals !== undefined && /^\/p\/[0-9a-f]{32}\/questions$/.test(url.pathname)) {
+      await handleAnswer(req, res, url, port);
+      return;
+    }
     if (req.method !== 'GET' && !head) {
       send(res, 405, 'text/plain; charset=utf-8', 'The ProjectBrain dashboard only shows information here.\n', false, { Allow: 'GET, HEAD' });
       return;
     }
     if (url.pathname === '/style.css') {
-      send(res, 200, 'text/css; charset=utf-8', STYLE, head);
+      const color = url.searchParams.get('color');
+      send(res, 200, 'text/css; charset=utf-8', styleIn(isColor(color) ? color : COLORS[0], STYLE), head);
       return;
     }
     const font = /^\/fonts\/(\d{3})\.woff2$/.exec(url.pathname);
@@ -559,17 +699,24 @@ export function createUiServer(opts: UiOptions = {}): Server {
     }
 
     // GET /settings?lang=..&theme=..&live=..: remember the choice in this browser, then go back.
-    if (url.pathname === '/settings' && (url.searchParams.has('lang') || url.searchParams.has('theme') || url.searchParams.has('live'))) {
+    if (url.pathname === '/settings' && ['lang', 'theme', 'color', 'live', 'fold'].some((k) => url.searchParams.has(k))) {
       const lang = url.searchParams.get('lang');
       const theme = url.searchParams.get('theme');
+      const color = url.searchParams.get('color');
       const back = safeBack(url.searchParams.get('back'));
       const cookies: string[] = [];
       const attrs = `HttpOnly; SameSite=Strict; Path=/; Max-Age=${PREF_MAX_AGE}`;
       if (isLanguage(lang)) cookies.push(`${LANG_COOKIE}=${lang}; ${attrs}`);
       if (isTheme(theme)) cookies.push(`${THEME_COOKIE}=${theme}; ${attrs}`);
+      if (isColor(color)) cookies.push(`${COLOR_COOKIE}=${color}; ${attrs}`);
       const live = url.searchParams.get('live');
       if (live === '1') cookies.push(`${LIVE_COOKIE}=1; ${attrs}`);
       else if (live === '0') cookies.push(`${LIVE_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`);
+      const fold = url.searchParams.get('fold');
+      // Another site may link here, but it cannot fold away what the person is about to approve.
+      const fromElsewhere = !['same-origin', 'none', undefined].includes(req.headers['sec-fetch-site'] as string | undefined);
+      if (fold === '1' && !fromElsewhere) cookies.push(`${FOLD_COOKIE}=1; ${attrs}`);
+      else if (fold === '0') cookies.push(`${FOLD_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`);
       const target = url.searchParams.get('stay') === '1' ? `/settings?${new URLSearchParams({ back }).toString()}` : back;
       res.writeHead(303, { ...headers, Location: target, 'Content-Length': 0, ...(cookies.length ? { 'Set-Cookie': cookies } : {}) });
       res.end();
@@ -578,24 +725,28 @@ export function createUiServer(opts: UiOptions = {}): Server {
 
     const prefs = preferences(req);
     useLanguage(prefs.language);
-    useView({ path: `${url.pathname}${url.search}`, live: prefs.live, held: false });
+    useView({ path: `${url.pathname}${url.search}`, live: prefs.live, folded: prefs.folded });
     try {
+      // Opening a project's overview marks the visit, so the next one can say what happened since.
+      const seen = /^\/p\/([0-9a-f]{32})\/?$/.exec(url.pathname);
+      const seenCookie = seen ? `${SEEN_COOKIE}${seen[1]!.slice(0, 8)}` : '';
+      const visit = seen ? nextVisit(cookie(req, seenCookie), Date.now()) : null;
       let page: Page;
       let links: ProjectLink[] = [];
       const session = sessionOf(req);
       try {
         const all = summaries(projectLinks(home));
         links = all;
-        page = route(url, all, session, prefs);
+        page = route(url, all, session, prefs, visit?.since ?? null);
       } catch (err) {
         const message = isPbError(err) || err instanceof Error ? err.message : String(err);
         page = errorPage(isPbError(err) && (err.code === 'NOT_FOUND' || err.code === 'VALIDATION') ? 404 : 500, message);
       }
       const path = `${url.pathname}${url.search}`;
-      send(res, page.status, 'text/html; charset=utf-8', layout(page.title, links, page.current, page.body, { footer: footer(session), theme: prefs.theme, path, updated: opts.outdated?.() ?? false }).value, head);
+      send(res, page.status, 'text/html; charset=utf-8', layout(page.title, links, page.current, page.body, { footer: footer(session), theme: prefs.theme, color: prefs.color, path, updated: opts.outdated?.() ?? false }).value, head, visit && page.status === 200 ? { 'Set-Cookie': `${seenCookie}=${visit.cookie}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${PREF_MAX_AGE}` } : {});
     } finally {
       useLanguage('en');
-      useView({ path: '/', live: false, held: false });
+      useView({});
     }
   }
 

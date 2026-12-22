@@ -16,12 +16,14 @@ describe('personal settings', () => {
     expect(updateSetting('language', 'tr', home)).toEqual({ language: 'tr' });
     expect(updateSetting('theme', 'light', home)).toEqual({ language: 'tr', theme: 'light' });
     expect(JSON.parse(readFileSync(settingsPath(home), 'utf8'))).toEqual({ format: 'projectbrain-config', version: 1, settings: { language: 'tr', theme: 'light' } });
+    expect(updateSetting('color', 'petrol', home)).toEqual({ language: 'tr', theme: 'light', color: 'petrol' });
+    updateSetting('color', null, home);
     expect(updateSetting('language', null, home)).toEqual({ theme: 'light' });
     expect(readSettings(home)).toEqual({ theme: 'light' });
   });
 
   it('refuses unknown keys and values without writing anything', () => {
-    for (const [k, v] of [['language', 'de'], ['theme', 'neon'], ['colour', 'red']] as const) {
+    for (const [k, v] of [['language', 'de'], ['theme', 'neon'], ['color', 'neon'], ['colour', 'red']] as const) {
       try {
         updateSetting(k as 'language', v, home);
         expect.unreachable();

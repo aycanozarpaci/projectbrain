@@ -1,9 +1,10 @@
 import type { Command } from 'commander';
-import { forgetProject, getSummary, listRegisteredProjects, openProject, registerProject, registryPath, type ListedProject, type ProjectSummary } from '@projectbrain/core';
+import { findProjectRoot, forgetProject, getSummary, listRegisteredProjects, openProject, registerProject, registryPath, type ListedProject, type ProjectSummary } from '@projectbrain/core';
 import { emit, resolveFrom } from '../common.js';
 import { statusWord } from '../format.js';
 import { translateText, tx } from '../i18n.js';
 import type { Io } from '../io.js';
+import { askAboutForeignProject } from './shared-options.js';
 
 interface ProjectRow extends ListedProject {
   summary: Pick<ProjectSummary, 'tasks' | 'approvals' | 'questions'> | null;
@@ -58,10 +59,12 @@ export function registerProjectCommands(program: Command, io: Io): void {
 
   projects
     .command('add')
-    .description('register an existing ProjectBrain project (init and status do this automatically)')
+    .description('register an existing ProjectBrain project (init and status do this automatically); asks before it accepts a database that was not created on this computer')
     .argument('[dir]', 'directory inside the project', '.')
     .option('--json', 'print machine-readable JSON')
-    .action((dir: string, opts: { json?: boolean }) => {
+    .action(async (dir: string, opts: { json?: boolean }) => {
+      const root = findProjectRoot(resolveFrom(io, dir));
+      if (root !== null) await askAboutForeignProject(io, root);
       const ctx = openProject(resolveFrom(io, dir));
       try {
         const entry = registerProject({ uid: ctx.uid, name: ctx.projectName, root: ctx.root });

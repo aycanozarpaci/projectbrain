@@ -1,4 +1,4 @@
-import { and, asc, eq } from 'drizzle-orm';
+import { and, asc, count, eq } from 'drizzle-orm';
 import { tables, type Executor } from '@projectbrain/db';
 import { formatRef, PbError, TASK_STATUSES, type PhaseView, type TaskStatus, msg } from '@projectbrain/shared';
 import type { ProjectContext } from './context.js';
@@ -15,11 +15,10 @@ export function getPhaseRow(tx: Executor, projectId: number, id: number): PhaseR
 export function phaseViews(tx: Executor, projectId: number, rows: PhaseRow[]): PhaseView[] {
   const counts = new Map<number, Record<TaskStatus, number>>();
   for (const r of rows) counts.set(r.id, Object.fromEntries(TASK_STATUSES.map((s) => [s, 0])) as Record<TaskStatus, number>);
-  for (const task of tx.select({ phaseId: tables.tasks.phaseId, status: tables.tasks.status }).from(tables.tasks).where(eq(tables.tasks.projectId, projectId)).all()) {
-    if (task.phaseId !== null) {
-      const c = counts.get(task.phaseId);
-      if (c) c[task.status] += 1;
-    }
+  const t = tables.tasks;
+  for (const g of tx.select({ phaseId: t.phaseId, status: t.status, n: count() }).from(t).where(eq(t.projectId, projectId)).groupBy(t.phaseId, t.status).all()) {
+    const c = g.phaseId === null ? undefined : counts.get(g.phaseId);
+    if (c) c[g.status] = g.n;
   }
   // Where an imported phase came from, and whether that file changed since (as of the last check).
   const sources = new Map<number, { path: string; changed: boolean }>();

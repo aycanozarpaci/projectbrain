@@ -20,8 +20,10 @@ export function exitCodeFor(code: ErrorCode): number {
       return EXIT.notInitialized;
     case 'NON_INTERACTIVE':
     case 'CONFIRMATION_MISMATCH':
+    case 'FOREIGN_DATABASE':
       return EXIT.refused;
     case 'VERSION_CONFLICT':
+    case 'APPROVAL_STALE':
       return EXIT.conflict;
     default:
       return EXIT.error;
@@ -37,6 +39,9 @@ export function intOption(min: number, max: number) {
     return n;
   };
 }
+
+/** How wide lines may get: as the window a person reads them in, or unlimited for scripts and agents. */
+export const windowWidth = (io: Io): number => (io.prompter.isInteractive() ? (io.columns ?? Infinity) : Infinity);
 
 /** Prints either JSON (for agents and scripts) or the human formatting. */
 export function emit<T>(io: Io, json: boolean | undefined, data: T, human: (d: T) => string): void {

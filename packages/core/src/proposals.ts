@@ -2,6 +2,7 @@ import { and, eq, inArray } from 'drizzle-orm';
 import { appendEvent, tables, writeTransaction, type Executor } from '@projectbrain/db';
 import {
   ActorSchema,
+  canonicalJson,
   formatRef,
   parseInput,
   PbError,
@@ -11,6 +12,7 @@ import {
   type ApprovalTarget,
   type ProposalResult, msg } from '@projectbrain/shared';
 import type { ProjectContext } from './context.js';
+import { DISCOVERY_KEY } from './discovery/detectors.js';
 import { deniedReason } from './discovery/secrets.js';
 import { DEFAULT_DISCOVERY_OPTIONS } from './discovery/run.js';
 import { getLifecycleRow } from './memory-store.js';
@@ -180,14 +182,23 @@ export function proposeMemory(ctx: ProjectContext, input: unknown, actorInput: s
   const now = nowIso();
   return writeTransaction(ctx.db, (tx) => {
     const me = tables.memoryEntries;
+    // A stale entry with this key is replaced once a person approves the new one.
+    let replacement: string | null = null;
     if (data.key !== undefined) {
-      const clash = tx
-        .select({ id: me.id })
+      const used = (id: number) => new PbError('VALIDATION', msg('key "{key}" is already used by {ref}', { key: data.key!, ref: formatRef('memory', id) }));
+      const holder = tx
+        .select({ id: me.id, status: me.lifecycleStatus })
         .from(me)
         .where(and(eq(me.projectId, ctx.projectId), eq(me.factKey, data.key), inArray(me.lifecycleStatus, ['proposed', 'active', 'stale'])))
         .get();
-      if (clash !== undefined) {
-        throw new PbError('VALIDATION', msg('key "{key}" is already used by {ref}', { key: data.key, ref: formatRef('memory', clash.id) }));
+      if (holder !== undefined && holder.status !== 'stale') throw used(holder.id);
+      if (DISCOVERY_KEY.test(data.key)) {
+        throw new PbError('VALIDATION', msg('key "{key}" is reserved for what ProjectBrain detects itself; use another key', { key: data.key }));
+      }
+      if (holder !== undefined) {
+        replacement = canonicalJson({ key: data.key, replaces: formatRef('memory', holder.id) });
+        const waiting = tx.select({ id: me.id }).from(me).where(and(eq(me.projectId, ctx.projectId), eq(me.value, replacement), eq(me.lifecycleStatus, 'proposed'))).get();
+        if (waiting !== undefined) throw used(waiting.id);
       }
     }
     const row = tx
@@ -195,9 +206,9 @@ export function proposeMemory(ctx: ProjectContext, input: unknown, actorInput: s
       .values({
         projectId: ctx.projectId,
         kind: data.kind,
-        factKey: data.key ?? null,
+        factKey: replacement === null ? (data.key ?? null) : null,
         summary: data.summary,
-        value: null,
+        value: replacement,
         lifecycleStatus: 'proposed',
         verificationStatus: 'unverified',
         provenance: actor,
@@ -232,14 +243,14 @@ export function proposeMemory(ctx: ProjectContext, input: unknown, actorInput: s
     appendEvent(
       tx,
       ctx.projectId,
-      { type: 'memory.proposed', actor, payload: { ref, kind: row.kind, key: row.factKey, source: source?.path ?? null } },
+      { type: 'memory.proposed', actor, payload: { ref, kind: row.kind, key: data.key ?? null, source: source?.path ?? null } },
       now,
     );
     const approval = requestApproval(
       tx,
       ctx.projectId,
       { type: 'memory', id: row.id },
-      'activate',
+      replacement === null ? 'activate' : 'supersede',
       renderRecord(recordLanguageOf(tx, ctx.projectId), memoryTitle(row.kind, ref, oneLine(row.summary))),
       actor,
       now,

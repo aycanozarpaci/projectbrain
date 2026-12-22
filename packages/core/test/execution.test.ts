@@ -25,7 +25,8 @@ import { proposeDecision } from '../src/proposals.js';
 import { runDoctor } from '../src/doctor.js';
 import { exportSnapshot, renderExportMarkdown } from '../src/export.js';
 import { getContext } from '../src/context-engine.js';
-import { addPhase, approve, editPhase, reject, removePhase, waiveTaskReview, type HumanConfirmation } from '../src/trusted/index.js';
+import { addPhase, editPhase, reject, removePhase, waiveTaskReview, type HumanConfirmation } from '../src/trusted/index.js';
+import { approve } from './approve.js';
 import { makeTsApp, removeDir, tempDir } from './helpers.js';
 
 const human: HumanConfirmation = { channel: 'cli-tty', code: 'K7M2QX', actor: 'cli:user' };

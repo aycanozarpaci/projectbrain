@@ -1,7 +1,7 @@
 import type { SkippedFile, SourceTracking } from '@projectbrain/shared';
 import { decodeText, sha256 } from '../util.js';
 import { DETECTORS } from './detectors.js';
-import type { SourceReader } from './reader.js';
+import { isUnreadable, type SourceReader } from './reader.js';
 import { UnparseableError, type Detector, type Fact } from './types.js';
 import { walk } from './walker.js';
 import { rec, renderRecord, type RecordText } from '../record-language.js';
@@ -66,7 +66,14 @@ export function runDiscovery(reader: SourceReader, options: DiscoveryOptions = {
       skipped.push({ path: file.path, reason: 'too_large' });
       continue;
     }
-    const buf = reader.read(file.path);
+    let buf: Buffer;
+    try {
+      buf = reader.read(file.path);
+    } catch (err) {
+      if (!isUnreadable(err)) throw err;
+      skipped.push({ path: file.path, reason: 'unreadable' });
+      continue;
+    }
     sources.push({ path: file.path, detector: detector.id, tracking, sha256: sha256(buf), sizeBytes: buf.length });
     try {
       facts.push(...detector.detect(file.path, decodeText(buf)).map((f) => ({ ...f, provenance })));
@@ -85,9 +92,14 @@ export function runDiscovery(reader: SourceReader, options: DiscoveryOptions = {
   }
 
   if (walked.gitPresent) {
-    const git = detectGit(reader);
-    sources.push(git.source);
-    facts.push({ ...git.fact, provenance: GIT_DETECTOR_PROVENANCE });
+    try {
+      const git = detectGit(reader);
+      sources.push(git.source);
+      facts.push({ ...git.fact, provenance: GIT_DETECTOR_PROVENANCE });
+    } catch (err) {
+      if (!isUnreadable(err)) throw err;
+      skipped.push({ path: '.git', reason: 'unreadable' });
+    }
   }
 
   facts.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));

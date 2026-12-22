@@ -4,6 +4,10 @@ import type { JsonValue } from '@projectbrain/shared';
 import { baseOf, dirOf, isRecord, stringOrUndefined } from '../util.js';
 import { rec, renderRecord, type RecordText } from '../record-language.js';
 import { UnparseableError, type Detector, type Fact } from './types.js';
+import { packageManagerText, versionText } from './version-text.js';
+
+/** What every fact key looks like, e.g. "node.frameworks@apps/web". Agents cannot propose such keys. */
+export const DISCOVERY_KEY = /^(agents|ci|dart|discovery|docker|docs|flutter|git|node|php|python)\.[a-z]+@/i;
 
 // ---------------------------------------------------------------------------
 // helpers
@@ -46,7 +50,7 @@ interface FrameworkHit {
 function frameworksFrom(deps: Record<string, string>, map: Readonly<Record<string, string>>): FrameworkHit[] {
   return Object.entries(map)
     .filter(([pkg]) => pkg in deps)
-    .map(([pkg, name]) => ({ name, package: pkg, version: deps[pkg] ?? '' }))
+    .map(([pkg, name]) => ({ name, package: pkg, version: versionText(deps[pkg] ?? '') }))
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
@@ -97,7 +101,7 @@ const NODE_FILES = new Set(['package.json', 'tsconfig.json', '.nvmrc', '.node-ve
 
 export const nodeDetector: Detector = {
   id: 'node',
-  version: 1,
+  version: 2,
   matches: (rel) => NODE_FILES.has(baseOf(rel)),
   tracking: (rel) => (baseOf(rel) in LOCKFILES || baseOf(rel) === 'tsconfig.json' ? 'presence' : 'content'),
   detect(rel, content) {
@@ -111,7 +115,7 @@ export const nodeDetector: Detector = {
       return [fact(`node.tsconfig@${rel}`, rel, rec('TypeScript config present ({file})', { file: rel }), { present: true })];
     }
     if (name === '.nvmrc' || name === '.node-version') {
-      const version = content.trim().split(/\s+/)[0] ?? '';
+      const version = versionText(content.trim().split(/\s+/)[0] ?? '');
       return [fact(`node.versionFile@${rel}`, rel, rec('Node version pinned to {version} ({file})', { version, file: rel }), { version })];
     }
 
@@ -125,19 +129,14 @@ export const nodeDetector: Detector = {
         private: pkg.private === true,
       }),
     );
-    const engines = isRecord(pkg.engines) ? stringOrUndefined(pkg.engines.node) : undefined;
-    if (engines !== undefined) {
+    const engines = isRecord(pkg.engines) ? versionText(stringOrUndefined(pkg.engines.node) ?? '') : '';
+    if (engines !== '') {
       facts.push(fact(`node.engine${at(dir)}`, rel, rec('Node engine {version} ({file})', { version: engines, file: rel }), { node: engines }));
     }
-    const pm = stringOrUndefined(pkg.packageManager);
+    const pm = packageManagerText(stringOrUndefined(pkg.packageManager) ?? '');
     if (pm !== undefined) {
-      const [pmName, pmVersion] = pm.split('@');
-      facts.push(
-        fact(`node.packageManager${at(dir)}`, rel, rec('Package manager {manager} ({file})', { manager: pm, file: rel }), {
-          name: pmName ?? pm,
-          version: pmVersion?.split('+')[0] ?? null,
-        }),
-      );
+      const manager = pm.version === null ? pm.name : `${pm.name}@${pm.version}`;
+      facts.push(fact(`node.packageManager${at(dir)}`, rel, rec('Package manager {manager} ({file})', { manager, file: rel }), { ...pm }));
     }
     const ws = Array.isArray(pkg.workspaces)
       ? pkg.workspaces
@@ -161,11 +160,8 @@ export const nodeDetector: Detector = {
       );
     }
     if ('typescript' in deps) {
-      facts.push(
-        fact(`node.typescript${at(dir)}`, rel, rec('TypeScript {version} in {dir}', { version: deps.typescript ?? '', dir }), {
-          version: deps.typescript ?? '',
-        }),
-      );
+      const version = versionText(deps.typescript ?? '');
+      facts.push(fact(`node.typescript${at(dir)}`, rel, rec('TypeScript {version} in {dir}', { version, dir }), { version }));
     }
     if (isRecord(pkg.scripts)) {
       const names = Object.keys(pkg.scripts).sort();
@@ -201,7 +197,7 @@ const PHP_FRAMEWORKS: Readonly<Record<string, string>> = {
 
 export const phpDetector: Detector = {
   id: 'php',
-  version: 1,
+  version: 2,
   matches: (rel) => baseOf(rel) === 'composer.json' || baseOf(rel) === 'composer.lock',
   tracking: (rel) => (baseOf(rel) === 'composer.lock' ? 'presence' : 'content'),
   detect(rel, content) {
@@ -216,7 +212,8 @@ export const phpDetector: Detector = {
     facts.push(fact(`php.package${at(dir)}`, rel, name === null ? rec('Composer package (unnamed) in {dir}', { dir }) : rec('Composer package {name} in {dir}', { name, dir }), { name }));
     const require = depNames(doc.require);
     const deps = { ...depNames(doc['require-dev']), ...require };
-    if (require.php) facts.push(fact(`php.version${at(dir)}`, rel, rec('PHP {version} ({file})', { version: require.php, file: rel }), { constraint: require.php }));
+    const php = versionText(require.php ?? '');
+    if (php !== '') facts.push(fact(`php.version${at(dir)}`, rel, rec('PHP {version} ({file})', { version: php, file: rel }), { constraint: php }));
     const frameworks = frameworksFrom(deps, PHP_FRAMEWORKS);
     if (frameworks.length > 0) {
       facts.push(
@@ -238,7 +235,7 @@ export const phpDetector: Detector = {
 
 export const flutterDetector: Detector = {
   id: 'flutter',
-  version: 1,
+  version: 2,
   matches: (rel) => baseOf(rel) === 'pubspec.yaml',
   tracking: () => 'content',
   detect(rel, content) {
@@ -248,8 +245,8 @@ export const flutterDetector: Detector = {
     const facts: Fact[] = [];
     const name = stringOrUndefined(doc.name) ?? null;
     facts.push(fact(`dart.package${at(dir)}`, rel, name === null ? rec('Dart package (unnamed) in {dir}', { dir }) : rec('Dart package {name} in {dir}', { name, dir }), { name }));
-    const sdk = isRecord(doc.environment) ? stringOrUndefined(doc.environment.sdk) : undefined;
-    if (sdk !== undefined) facts.push(fact(`dart.sdk${at(dir)}`, rel, rec('Dart SDK {version} ({file})', { version: sdk, file: rel }), { constraint: sdk }));
+    const sdk = isRecord(doc.environment) ? versionText(stringOrUndefined(doc.environment.sdk) ?? '') : '';
+    if (sdk !== '') facts.push(fact(`dart.sdk${at(dir)}`, rel, rec('Dart SDK {version} ({file})', { version: sdk, file: rel }), { constraint: sdk }));
     if (isRecord(doc.dependencies) && 'flutter' in doc.dependencies) {
       facts.push(fact(`flutter.app${at(dir)}`, rel, rec('Flutter project in {dir}', { dir }), { flutter: true }));
     }
@@ -285,7 +282,7 @@ function pythonFrameworks(names: Iterable<string>): FrameworkHit[] {
 
 export const pythonDetector: Detector = {
   id: 'python',
-  version: 1,
+  version: 2,
   matches: (rel) => baseOf(rel) === 'pyproject.toml' || baseOf(rel) === 'requirements.txt',
   tracking: () => 'content',
   detect(rel, content) {
@@ -322,10 +319,8 @@ export const pythonDetector: Detector = {
     const name = stringOrUndefined(project.name) ?? stringOrUndefined(poetry.name) ?? null;
     facts.push(fact(`python.project${at(dir)}`, rel, name === null ? rec('Python project (unnamed) in {dir}', { dir }) : rec('Python project {name} in {dir}', { name, dir }), { name }));
     const poetryDeps = isRecord(poetry.dependencies) ? poetry.dependencies : {};
-    const requires =
-      stringOrUndefined(project['requires-python']) ??
-      (typeof poetryDeps.python === 'string' ? stringOrUndefined(poetryDeps.python) : undefined);
-    if (requires !== undefined) {
+    const requires = versionText(stringOrUndefined(project['requires-python']) ?? stringOrUndefined(poetryDeps.python) ?? '');
+    if (requires !== '') {
       facts.push(fact(`python.requires${at(dir)}`, rel, rec('Python {version} ({file})', { version: requires, file: rel }), { constraint: requires }));
     }
     const backend = isRecord(doc['build-system']) ? stringOrUndefined(doc['build-system']['build-backend']) : undefined;

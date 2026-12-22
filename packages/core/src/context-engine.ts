@@ -11,6 +11,7 @@ import {
   type TaskDetail,
   type TaskView,
 } from '@projectbrain/shared';
+import { recentAnswers } from './answers.js';
 import type { ProjectContext } from './context.js';
 import { checkFreshness } from './freshness.js';
 import { listHandoffs } from './handoff.js';
@@ -35,10 +36,13 @@ const TITLES: Record<ContextSection, string> = {
   decisions: 'Approved decisions',
   linked: 'Linked projects (read-only; they apply to those repositories)',
   handoff: 'Handoff notes',
-  questions: 'Open questions',
+  questions: 'Questions',
   memory: 'Project memory',
   stack: 'Stack',
 };
+
+/** Questions a person answered lately that a context carries. */
+const ANSWERED_SHOWN = 8;
 
 /** Order of sections in the output. */
 const OUTPUT_ORDER: readonly ContextSection[] = ['rules', 'task', 'blockers', 'decisions', 'linked', 'handoff', 'questions', 'memory', 'stack'];
@@ -134,9 +138,10 @@ function taskText(d: TaskDetail): string {
 /**
  * `pb_get_context` / `projectbrain context`: deterministic selection of what an agent needs.
  * Mandatory rules and the task are never left out; if they alone exceed the budget they are
- * still included and the result says so.
+ * still included and the result says so. `counted` holds the files an agent session was already
+ * credited for (see measureSavings); this call adds its own.
  */
-export function getContext(ctx: ProjectContext, input: unknown, opts: { checkSources?: boolean } = {}): ContextResult {
+export function getContext(ctx: ProjectContext, input: unknown, opts: { checkSources?: boolean; counted?: Set<string> } = {}): ContextResult {
   const data = parseInput(GetContextInput, input);
   const wanted = new Set<ContextSection>(data.sections ?? OUTPUT_ORDER);
   const warnings: string[] = [];
@@ -221,6 +226,13 @@ export function getContext(ctx: ProjectContext, input: unknown, opts: { checkSou
     [...openQuestions.filter((q) => !q.blocking)].sort((a, b) => mine(a) - mine(b)),
     ranks,
   ).map((q) => item('questions', q.ref, `**${q.ref}** ${oneLine(q.text)}${q.task ? ` (${q.task})` : ''}`));
+  // What the person answered lately, after the open ones: a new session did not see it arrive.
+  questions.push(
+    ...recentAnswers(ctx)
+      .sort((a, b) => mine(a) - mine(b))
+      .slice(0, ANSWERED_SHOWN)
+      .map((q) => item('questions', q.ref, `**${q.ref}** answered by the person${q.task ? ` (${q.task})` : ''}: ${oneLine(q.text)} Answer: ${oneLine(q.answer ?? '', 800)}`)),
+  );
 
   const me = tables.memoryEntries;
   const memRows = db.select().from(me).where(and(eq(me.projectId, p), inArray(me.lifecycleStatus, ['active', 'stale']))).orderBy(asc(me.id)).all();
@@ -339,7 +351,7 @@ export function getContext(ctx: ProjectContext, input: unknown, opts: { checkSou
     mandatoryOverBudget,
     warnings,
     markdown,
-    savings: measureSavings(ctx, chosen, delivered),
+    savings: measureSavings(ctx, chosen, delivered, opts.counted ?? new Set()),
     recordLanguage,
   };
 }
@@ -349,34 +361,41 @@ export function getContext(ctx: ProjectContext, input: unknown, opts: { checkSou
  * whose facts reached it in this context. A file counts only when a discovery fact of a kind in
  * SAVINGS_FACT_KINDS made it into the context (as a memory item or through the stack line); the
  * file must be content-tracked and present, counts once and at most SAVINGS_FILE_CAP_BYTES.
+ * Whether the agent would have opened it is not known, so this is an estimate, not a measurement.
+ * Within one session (`counted`) a file counts again only after its content changed: an agent that
+ * asks twice did not avoid reading it twice. A stale entry does not count, because its file has to
+ * be opened anyway.
  * Facts that only name a file, memory written by agents or people, and everything else (rules,
  * decisions, tasks, notes, questions) count the same on both sides. Both sides use the same
  * estimate: about 4 characters per token.
  */
-function measureSavings(ctx: ProjectContext, chosen: Candidate[], delivered: number): ContextResult['savings'] {
+function measureSavings(ctx: ProjectContext, chosen: Candidate[], delivered: number, counted: Set<string>): ContextResult['savings'] {
   const withSources = chosen.filter((c) => (c.memoryIds?.length ?? 0) > 0);
   const ids = [...new Set(withSources.flatMap((c) => c.memoryIds ?? []))];
   const files = new Map<number, { path: string; size: number }>();
   const coveredMemory = new Set<number>();
+  const versions = new Set<string>();
   for (let i = 0; i < ids.length; i += 500) {
     const chunk = ids.slice(i, i + 500);
     const rows = ctx.conn.sqlite
       .prepare(
-        `SELECT ms.memory_id AS memoryId, me.fact_key AS factKey, sf.id AS fileId, sf.path AS path, sf.size_bytes AS size
+        `SELECT ms.memory_id AS memoryId, me.fact_key AS factKey, sf.id AS fileId, sf.path AS path, sf.size_bytes AS size, sf.sha256 AS hash
            FROM memory_sources ms
            JOIN memory_entries me ON me.id = ms.memory_id
            JOIN source_files sf ON sf.id = ms.source_file_id
           WHERE sf.project_id = ? AND sf.tracking = 'content' AND sf.status = 'present' AND sf.size_bytes IS NOT NULL
-            AND me.provenance LIKE 'discovery:%'
+            AND me.provenance LIKE 'discovery:%' AND me.lifecycle_status = 'active'
             AND ms.memory_id IN (${chunk.map(() => '?').join(',')})`,
       )
-      .all(ctx.projectId, ...chunk) as Array<{ memoryId: number; factKey: string | null; fileId: number; path: string; size: number }>;
+      .all(ctx.projectId, ...chunk) as Array<{ memoryId: number; factKey: string | null; fileId: number; path: string; size: number; hash: string }>;
     for (const r of rows) {
-      if (!SAVINGS_FACT_KINDS.has(factKind(r.factKey))) continue;
+      if (!SAVINGS_FACT_KINDS.has(factKind(r.factKey)) || counted.has(`${r.fileId}:${r.hash}`)) continue;
+      versions.add(`${r.fileId}:${r.hash}`);
       files.set(r.fileId, { path: r.path, size: Math.min(r.size, SAVINGS_FILE_CAP_BYTES) });
       coveredMemory.add(r.memoryId);
     }
   }
+  for (const v of versions) counted.add(v);
   // Items that stand for a counted file are replaced by that file in the baseline; the rest count as they are.
   const replaced = withSources.filter((c) => (c.memoryIds ?? []).some((id) => coveredMemory.has(id))).reduce((n, c) => n + estimateTokens(c.text) + 2, 0);
   const fileTokens = [...files.values()].reduce((n, f) => n + Math.ceil(f.size / 4), 0);
@@ -424,7 +443,8 @@ function renderMarkdown(project: string, task: TaskView | null, sections: Contex
 
 /**
  * Short text for a session-start hook: mandatory rules, work in progress, blockers and what
- * waits for review. Kept to a few hundred tokens.
+ * waits for review. Everything but the rules is cut to a few hundred tokens; a binding rule is
+ * given in full, because its exceptions often stand at the end.
  */
 export function getBriefContext(ctx: ProjectContext): string {
   const p = ctx.projectId;
@@ -451,7 +471,7 @@ export function getBriefContext(ctx: ProjectContext): string {
   const language = recordLanguageInstruction(getRecordLanguage(ctx));
   if (language !== null) lines.push(language);
   if (rules.length > 0) {
-    lines.push('Mandatory rules (binding):', ...rules.map((r) => `- ${formatRef('rule', r.id)}${r.scope ? ` (${r.scope})` : ''}: ${oneLine(r.text, 300)}`));
+    lines.push('Mandatory rules (binding):', ...rules.map((r) => `- ${formatRef('rule', r.id)}${r.scope ? ` (${r.scope})` : ''}: ${oneLine(r.text, Number.POSITIVE_INFINITY)}`));
   }
   if (inProgress.length > 0) lines.push(`In progress: ${inProgress.map((t) => `${formatRef('task', t.id)} ${oneLine(t.title, 80)}`).join('; ')}`);
   if (blocking.length > 0) lines.push(`Blocking questions: ${blocking.map((q) => `${formatRef('question', q.id)} ${oneLine(q.text, 120)}`).join('; ')}`);

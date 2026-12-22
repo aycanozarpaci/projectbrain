@@ -35,4 +35,14 @@ describe('text people and agents write', () => {
     expect(ProposeRuleInput.parse({ text: '  Never\u202e push\r\n  ' }).text).toBe('Never push');
     expect(() => ProposeRuleInput.parse({ text: '\u200b\u202e' })).toThrow();
   });
+
+  it('keeps the joiners and selectors that emoji and scripts need, and drops the others', async () => {
+    const { cleanText } = await import('@projectbrain/shared');
+    for (const text of ['❤️‍🔥 👩‍💻 👩🏽‍💻 1️⃣ ☺︎', 'می‌خواهم', 'क्‍ष', 'ක්‍ය', 'ᠠ\u180b']) {
+      expect(cleanText(text)).toBe(text);
+      expect(shown(text)).toBe(text);
+    }
+    expect(cleanText('a\u200db\ufe0fc 5\ufe0f 👩\u200d\u200d💻')).toBe('abc 5 👩\u200d💻');
+    expect(shown('a\u200d\u{e0141}')).toBe('a\\u{200d}\\u{e0141}');
+  });
 });

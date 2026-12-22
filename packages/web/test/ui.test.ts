@@ -1,13 +1,16 @@
 import { request } from 'node:http';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { addHandoff, addQuestion, addTask, getContext, moveTask, hookCommand, proposeImport, initProject, listApprovals, listEvents, openProject, proposeDecision, proposeRule, recordBriefDelivery, recordContextDelivery, recordSession, registerProject, setRecordLanguage, tokenSavings, updateSetting } from '@projectbrain/core';
-import { approve, reject } from '@projectbrain/core/trusted';
+import { answerQuestion, approvalDigest, getApproval, type ProjectContext, addHandoff, addQuestion, addTask, editTask, getContext, getQuestion, getTaskDetail, moveTask, proposeMemory, submitEvidence, hookCommand, proposeImport, initProject, listApprovals, listEvents, listTasks, openProject, proposeDecision, proposeRule, recordBriefDelivery, recordContextDelivery, recordSession, takeAnswers, registerProject, setRecordLanguage, tokenSavings, updateSetting } from '@projectbrain/core';
+import { approve as approveShown, reject, type HumanConfirmation } from '@projectbrain/core/trusted';
 import { makeTsApp, removeDir, tempDir, writeFiles } from '../../core/test/helpers.js';
-import { safeBack, startUiServer } from '../src/server.js';
+import { nextVisit, safeBack, startUiServer } from '../src/server.js';
 import { CATALOGS } from '../src/i18n.js';
 import { ago, overviewPage, when } from '../src/pages.js';
+
+/** A person who reads the request as it is now and approves it at once. */
+const approve = (ctx: ProjectContext, id: number, human: HumanConfirmation) => approveShown(ctx, id, human, approvalDigest(getApproval(ctx, id)));
 
 interface Res {
   status: number;
@@ -81,7 +84,7 @@ describe('read-only dashboard', () => {
   it('shows recent activity, the savings card and an empty state instead of empty lanes', async () => {
     const body = (await get(ui.port, `/p/${uid}`)).body;
     expect(body).toContain('Recent activity');
-    expect(body).toContain(`proposed decision <a class="ref-link" href="/p/${uid}/decisions">D-1</a>`);
+    expect(body).toContain(`proposed decision <a class="ref-link" href="/p/${uid}/decisions/D-1">D-1</a>`);
     expect(body).toContain('Use SQLite');
     expect(body).toContain(`left a handoff note on <a class="ref-link" href="/p/${uid}/tasks/T-1">T-1</a>`);
     // Task titles in the timeline are escaped like everywhere else.
@@ -169,7 +172,7 @@ describe('read-only dashboard', () => {
     }
     // The task page sits under Tasks, with the task in the breadcrumbs.
     const task = (await get(ui.port, `/p/${uid}/tasks/T-1`)).body;
-    expect(task).toMatch(/<a href="\/p\/[0-9a-f]+\/tasks" class="current" aria-current="page">/);
+    expect(task).toMatch(/<a href="\/p\/[0-9a-f]+\/tasks" class="k-tasks current" aria-current="page">/);
     expect(task).toMatch(/<span aria-current="page">T-1<\/span><\/nav>/);
     // Waiting requests are counted next to Approvals.
     expect((await get(ui.port, `/p/${uid}`)).body).toMatch(/<span class="label">Approvals<\/span><span class="count attn">1<\/span>/);
@@ -208,9 +211,13 @@ describe('read-only dashboard', () => {
       c2.close();
     }
     const list = (await get(ui.port, `/p/${uid}/phases`)).body;
-    expect(list).toMatch(/<h2>.*Open phases.*<\/h2><ul class="phase-list card flush"><li><a class="phase-row in_progress" href="\/p\/[0-9a-f]+\/phases\/P-2">/s);
+    // Open phases first; the finished one is behind the "Done" tab.
+    expect(list).toMatch(/<strong aria-current="true">Open <span class="n">1<\/span><\/strong>/);
+    expect(list).toMatch(/<ul class="phase-list card flush"><li><a class="phase-row in_progress" href="\/p\/[0-9a-f]+\/phases\/P-2">/);
+    expect(list).not.toContain('Login hardening');
     expect(list).toContain('<span class="phase-note">decision of a team mate</span>');
-    expect(list).toContain('Done (1)');
+    expect(list).toContain(`<a href="/p/${uid}/phases?show=done">Done <span class="n">1</span></a>`);
+    expect((await get(ui.port, `/p/${uid}/phases?show=done`)).body).toContain('Login hardening');
     const phase = (await get(ui.port, `/p/${uid}/phases/P-2`)).body;
     expect(phase).toContain('<strong>Waits for:</strong> decision of a team mate');
     expect(phase).toContain('Scan at 04:00');
@@ -235,8 +242,8 @@ describe('read-only dashboard', () => {
 
   it('shows which agents worked here, on the overview and on the project card', async () => {
     const overview = (await get(ui.port, `/p/${uid}`)).body;
-    expect(overview).toMatch(/<h2><svg class="i"[^>]*>.*?<\/svg><span>Agents<\/span><\/h2>/);
-    expect(overview).toMatch(/<strong>codex<\/strong><span class="seen">last ProjectBrain call (just now|\d+ minutes? ago)<\/span>/);
+    expect(overview).toMatch(/<h2>Agents<\/h2>/);
+    expect(overview).toMatch(/<strong>codex<\/strong><span class="seen">(just now|\d+ minutes? ago)<\/span>/);
     expect(overview).toContain('left a handoff note');
     expect(overview).not.toContain('No agent has connected yet');
     expect((await get(ui.port, '/')).body).toMatch(/codex active (just now|\d+ minutes? ago)/);
@@ -250,8 +257,10 @@ describe('read-only dashboard', () => {
       c.close();
     }
     const overview = (await get(ui.port, `/p/${uid}`)).body;
-    const waiting = overview.slice(overview.indexOf('Waiting for you</span></h2>'), overview.indexOf('Next work</span></h2>'));
-    expect([...waiting.matchAll(/<li>/g)].length).toBe(5); // 4 approvals + 1 blocking question
+    const waiting = overview.slice(overview.indexOf('<h2>Waiting for you</h2>'), overview.indexOf('<h2>Next work</h2>'));
+    expect([...waiting.matchAll(/<li>/g)].length).toBe(4);
+    // The blocking question stands under the requests with its own place to answer.
+    expect([...waiting.matchAll(/<article class="ask blocking"/g)].length).toBe(1);
     expect([...waiting.matchAll(/<code>projectbrain -p shop review<\/code>/g)].length).toBe(1);
     expect(waiting).toContain('In a terminal: <code>projectbrain -p shop review</code>');
   });
@@ -406,12 +415,13 @@ describe('read-only dashboard', () => {
     expect(String((unset.headers['set-cookie'] as string[])[0])).toContain('pb_live=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0');
   });
 
-  it('writes relative times in plain English', () => {
+  it('writes times of the last 24 hours as how long ago, older ones as a date and time', () => {
     const now = Date.parse('2026-12-18T12:00:00Z');
     expect(ago('2026-12-18T11:59:30Z', now)).toBe('just now');
     expect(ago('2026-12-18T11:59:00Z', now)).toBe('1 minute ago');
     expect(ago('2026-12-18T09:00:00Z', now)).toBe('3 hours ago');
-    expect(ago('2026-12-16T12:00:00Z', now)).toBe('2 days ago');
+    expect(ago('2026-12-17T12:00:01Z', now)).toBe('23 hours ago');
+    expect(ago('2026-12-17T12:00:00Z', now)).toBe(when('2026-12-17T12:00:00Z'));
     expect(ago('2026-11-01T12:00:00Z', now)).toBe(when('2026-11-01T12:00:00Z'));
   });
 
@@ -422,14 +432,14 @@ describe('read-only dashboard', () => {
     expect(table).not.toContain('CLAUDE.md');
   });
 
-  it('shows token use: what ProjectBrain gave agents, and only savings that can be proven', async () => {
+  it('shows token use: what ProjectBrain gave agents, and calls the saving an estimate', async () => {
     let overview = (await get(ui.port, `/p/${uid}`)).body;
-    // No metric tiles: the overview shows the work itself.
-    expect(overview).not.toContain('class="stats"');
     expect(overview).toContain('<div class="board work">');
-    expect(overview).toContain('Not measured yet. From now on each <code>pb_get_context</code> call and each session-start text is counted.');
+    expect(overview).toContain('Tokens given to agents</h2>');
+    let details = (await get(ui.port, `/p/${uid}/savings`)).body;
+    expect(details).toContain('Not measured yet. From now on each answer to an agent and each session-start text is counted.');
     // The fixture's 18 KB README reaches the context only as a title, so it saves nothing.
-    expect(overview).toMatch(/Right now one full context is about [\d,]+ tokens and provably saves nothing\./);
+    expect(details).toMatch(/Right now one full context is about [\d,]+ tokens and stands in for no file\./);
 
     const ctx = openProject(root);
     try {
@@ -445,20 +455,24 @@ describe('read-only dashboard', () => {
       ctx.close();
     }
     overview = (await get(ui.port, `/p/${uid}`)).body;
-    expect(overview).toContain('tokens ProjectBrain gave agents: 2 contexts, 1 session-start text.');
-    expect(overview).toContain('tokens provably saved so far.');
-    expect(overview).toContain('1 earlier measurement counted files the agent saw only a title or a name of.');
-    expect(overview).toMatch(/Last measured .+; counted since .+\./);
+    expect(overview).toMatch(/<strong class="tile-number">~[\d,.]+K?<\/strong><span class="tile-note">given to agents so far/);
     expect(overview).not.toContain('26,000');
 
-    const details = (await get(ui.port, `/p/${uid}/savings`)).body;
+    details = (await get(ui.port, `/p/${uid}/savings`)).body;
+    expect(details).toContain('tokens, in 2 contexts and 1 session start');
+    expect(details).toContain('no context has stood in for a file yet');
+    expect(details).toContain('1 earlier measurement used older rules that counted too much. It is kept but not counted.');
+    expect(details).toMatch(/Last measured .+; counted since .+\./);
+    expect(details).not.toContain('26,000');
     expect(details).toContain('How it is measured');
     expect(details).toContain('about 4 characters per token');
     expect(details).toContain('a README whose title was shown');
+    expect(details).toContain('this is an estimate and not a measurement');
+    expect(details).toMatch(/adds about [\d,]+ tokens per session/);
     expect(details).toContain('<td>codex</td>');
     expect(details).toContain('<td>claude-code</td>');
     expect(details).toContain('<td>Session start</td>');
-    expect((await get(ui.port, '/')).body).not.toMatch(/tokens saved/);
+    expect((await get(ui.port, '/')).body).not.toMatch(/token saving/);
 
     // A project whose manifest the context carries in full does save, and says which file.
     const big = join(dirs[0]!, 'big');
@@ -479,11 +493,11 @@ describe('read-only dashboard', () => {
     } finally {
       b.close();
     }
-    const bigView = (await get(ui.port, `/p/${bigUid}`)).body;
+    const bigView = (await get(ui.port, `/p/${bigUid}/savings`)).body;
     expect(bigView).toContain(saved.toLocaleString('en-US'));
-    expect(bigView).toContain('tokens saved: files the agents did not have to open.');
-    expect(bigView).toMatch(/saves about [\d,]+ by standing in for: <code>package\.json<\/code>/);
-    expect((await get(ui.port, '/')).body).toMatch(/<strong>\d+%<\/strong> tokens saved/);
+    expect(bigView).toContain('tokens of files the context can stand in for');
+    expect(bigView).toMatch(/Estimated saving about [\d,]+, because it can stand in for: <code>package\.json<\/code>/);
+    expect((await get(ui.port, '/')).body).toMatch(/<strong>\d+%<\/strong> estimated token saving/);
   });
 
   it('changes nothing while someone looks', async () => {
@@ -596,25 +610,57 @@ describe('read-only dashboard', () => {
     const overview = (await get(ui.port, `/p/${uid}/rules`)).body;
     expect(overview).not.toContain('/settings?lang=');
     expect(overview).toContain(`href="/settings?back=%2Fp%2F${uid}%2Frules"`);
-    // Settings also show the running dashboard, where data lives and each project's database.
-    expect(settings).toContain('Active services');
-    expect(settings).toContain('read-only');
-    expect(settings).toContain(`PID ${process.pid}`);
-    expect(settings).toContain(join(root, '.projectbrain', 'brain.db').replace(/\\/g, '\\'));
-    expect(settings).toMatch(/\d+ migrations/);
-    expect(settings).toMatch(/<div class="counts"><span>\d+ events<\/span><span>1 tasks<\/span>/);
-    // Each project shows its record language: English until someone sets one.
-    expect(settings).toContain('<th>Record language</th>');
-    expect(settings).toContain('English (default)');
+    // The rest of Settings is one page per subject, chosen in the menu on the left.
+    const section = async (name: string) => (await get(ui.port, `/settings?section=${name}`)).body;
+    expect(settings).toContain('href="/settings?section=dashboard&amp;back=%2F"');
+    expect(settings).not.toContain(`PID ${process.pid}`);
+    const dashboard = await section('dashboard');
+    expect(dashboard).toContain('read-only');
+    expect(dashboard).toContain(`PID ${process.pid}`);
+    expect(await section('agents')).toContain('Active services');
+    expect(await section('files')).toContain(home);
+    expect(await section('nonsense')).toContain('<h2>Appearance</h2>');
+    // Each project's database: where it is, what is in it, and its record language (English until set).
+    const projects = await section('projects');
+    expect(projects).toContain(join(root, '.projectbrain', 'brain.db'));
+    expect(projects).toMatch(/\d+ migrations/);
+    expect(projects).toMatch(/<b>\d+<\/b> <span>steps<\/span>/);
+    expect(projects).toContain('<b>1</b> <span>tasks</span>');
+    expect(projects).toContain('Every single thing that happened');
+    expect(projects).toContain('<dt>Record language</dt><dd>English (default)</dd>');
     const ctx = openProject(root);
     try {
       setRecordLanguage(ctx, 'tr', 'cli:user');
     } finally {
       ctx.close();
     }
-    const after = (await get(ui.port, '/settings?back=/')).body;
-    expect(after).toContain('Turkish <span class="ref">tr</span>');
+    const after = (await get(ui.port, '/settings?section=projects')).body;
+    expect(after).toContain('<dd>Turkish (tr)</dd>');
     expect(after).toContain('projectbrain language tr');
+  });
+
+  it('changes the color of the dashboard: per browser, or for all of them with the setting', async () => {
+    const sheet = async (body: string) => (await get(ui.port, /<link rel="stylesheet" href="([^"]+)">/.exec(body)![1]!)).body;
+    const pine = (await get(ui.port, '/settings?back=/')).body;
+    expect(pine).toMatch(/<strong>Pine<\/strong> <span class="muted small">\(current\)<\/span>/);
+    expect(pine).toContain('/settings?color=petrol&amp;stay=1&amp;back=%2F');
+    expect(await sheet(pine)).toContain('#103128');
+
+    expect((await get(ui.port, '/settings?color=petrol&back=/')).headers['set-cookie']).toEqual([expect.stringMatching(/^pb_color=petrol; HttpOnly; SameSite=Strict; Path=\//)]);
+    expect((await get(ui.port, '/settings?color=neon&back=/')).headers['set-cookie']).toBeUndefined();
+    const petrol = (await get(ui.port, `/p/${uid}`, { headers: { cookie: 'pb_color=petrol' } })).body;
+    expect(petrol).toContain('href="/style.css?color=petrol"');
+    expect(await sheet(petrol)).toContain('.tone-pine { background');
+
+    updateSetting('color', 'plum', home);
+    try {
+      expect((await get(ui.port, `/p/${uid}`)).body).toContain('href="/style.css?color=plum"');
+      expect((await get(ui.port, `/p/${uid}`, { headers: { cookie: 'pb_color=pine' } })).body).toContain('href="/style.css"');
+    } finally {
+      updateSetting('color', null, home);
+    }
+    // Nothing but a known color is made; anything else gets the stylesheet as it is.
+    expect((await get(ui.port, '/style.css?color=x')).body).toBe((await get(ui.port, '/style.css')).body);
   });
 
   it('forces the theme with data-theme and otherwise follows the system', async () => {
@@ -622,12 +668,13 @@ describe('read-only dashboard', () => {
     expect(css).toContain(':root:not([data-theme="light"])');
     expect(css).toContain(':root[data-theme="dark"]');
     expect(css).toContain('@media (min-width: 1500px)');
-    // Lucide icons are inline SVG: no scripts, no style attributes, hidden from screen readers.
+    // Icons are inline SVG: no scripts, no style attributes, hidden from screen readers. Only the
+    // activity map, whose days are links, is read out under a name.
     const page = (await get(ui.port, `/p/${uid}`, { headers: { cookie: 'pb_theme=dark' } })).body;
     const svgs = [...page.matchAll(/<svg[\s\S]*?<\/svg>/g)].map((x) => x[0]);
     expect(svgs.length).toBeGreaterThan(8);
     for (const svg of svgs) {
-      expect(svg).toContain('aria-hidden="true"');
+      expect(svg).toMatch(/^<svg [^>]*(aria-hidden="true"|role="group" aria-label="[^"]+")/);
       expect(svg).not.toMatch(/style=|<script|\son\w+=/i);
     }
     // One theme button that switches to the other theme.
@@ -679,12 +726,13 @@ describe('read-only dashboard', () => {
     expect(cardsIn((await get(ui.port, `/p/${uid}/tasks?ready=30`)).body, 'ready')).toBe(25);
 
     // The filter is a GET form; it keeps its values, counts the matches and offers to clear.
-    expect(board).toContain(`<form class="board-filter" method="get" action="/p/${uid}/tasks" role="search">`);
+    expect(board).toContain(`<form class="filters" method="get" action="/p/${uid}/tasks" role="search">`);
     const billing = (await get(ui.port, `/p/${uid}/tasks?q=billing`)).body;
     expect(cardsIn(billing, 'ready')).toBe(6);
     expect(billing).toContain('value="billing"');
     expect(billing).toContain('6 of 25 tasks match');
-    expect(billing).toContain(`<a class="clear" href="/p/${uid}/tasks">`);
+    expect(billing).toContain(`<a class="chip-x" href="/p/${uid}/tasks" title="Remove this filter">“billing”`);
+    expect((await get(ui.port, `/p/${uid}/tasks?q=billing&review=1`)).body).toContain(`<a class="clear" href="/p/${uid}/tasks">`);
     expect(cardsIn((await get(ui.port, `/p/${uid}/tasks?q=T-3`)).body, 'ready')).toBe(1);
     expect((await get(ui.port, `/p/${uid}/tasks?q=zzqq`)).body).toContain('No task matches');
     // Values the page did not offer are ignored, not echoed or refused.
@@ -693,6 +741,109 @@ describe('read-only dashboard', () => {
     expect(cardsIn(odd.body, 'ready')).toBe(10);
     expect(odd.body).not.toContain('&lt;x&gt;');
     expect((await get(ui.port, `/p/${uid}/tasks`, { headers: { cookie: 'pb_lang=tr' } })).body).toContain('10 tane daha yükle (15 kaldı)');
+  });
+
+  it('shows long lists a page at a time, with filters that open on demand', async () => {
+    const ctx = openProject(root);
+    try {
+      for (let i = 2; i <= 60; i += 1) proposeDecision(ctx, { title: `Choice <i>${i}</i>`, decision: `Do ${i}` }, i % 2 ? 'agent:codex' : 'agent:cursor');
+    } finally {
+      ctx.close();
+    }
+    const at = async (q = '') => (await get(ui.port, `/p/${uid}/decisions${q}`)).body;
+    const rows = (body: string) => (body.match(/<tr id="D-/g) ?? []).length;
+    const first = await at();
+    expect(rows(first)).toBe(25);
+    expect(first).toContain('1–25 of 60');
+    expect(first).toContain('Choice &lt;i&gt;60&lt;/i&gt;');
+    expect(first).toContain(`<a class="cell-title" href="/p/${uid}/decisions/D-60">`);
+    // Search is always there; the other filters are folded behind one button.
+    expect(first).toMatch(/<details class="more-filters"><summary>/);
+    expect(first).toContain(`<a href="/p/${uid}/decisions?size=100">100</a>`);
+    expect(first).toContain(`<a href="/p/${uid}/decisions?page=2">2</a>`);
+    expect(rows(await at('?page=3'))).toBe(10);
+    expect(rows(await at('?size=100'))).toBe(60);
+    // Filters keep the page size, start at page 1 again and can be taken off one by one.
+    const some = await at('?size=50&by=agent%3Acursor&q=choice');
+    expect(rows(some)).toBe(30);
+    expect(some).toContain('<span class="count">1</span>');
+    expect(some).toContain(`<a class="chip-x" href="/p/${uid}/decisions?q=choice&amp;size=50" title="Remove this filter">By: cursor`);
+    expect(some).toContain('<input type="hidden" name="size" value="50">');
+    expect(await at('?q=nothing-like-this')).toContain('Nothing matches these filters.');
+    // Values the page did not offer are ignored.
+    const odd = await at('?size=9999&page=-4&status=<x>&by=nobody');
+    expect(rows(odd)).toBe(25);
+    expect(odd).not.toContain('&lt;x&gt;');
+  });
+
+  it('gives every record its own page, and says what a page is for', async () => {
+    const ctx = openProject(root);
+    try {
+      proposeRule(ctx, { text: 'Test everything', severity: 'mandatory' }, 'agent:codex');
+      proposeMemory(ctx, { kind: 'fact', summary: 'Uses <b>pnpm</b>' }, 'agent:codex');
+    } finally {
+      ctx.close();
+    }
+    const memory = (await get(ui.port, `/p/${uid}/memory`)).body;
+    const m = /\/memory\/(M-\d+)">Uses &lt;b&gt;pnpm/.exec(memory)?.[1];
+    for (const [path, text] of [['decisions/D-1', 'Store data in a local file'], ['rules/R-1', 'every agent gets this rule'], [`memory/${m}`, 'Uses &lt;b&gt;pnpm&lt;/b&gt;'], ['questions/Q-1', 'Which payment provider?'], ['notes/H-1', 'Cart done, payment missing']] as const) {
+      const r = await get(ui.port, `/p/${uid}/${path}`);
+      expect(r.status, path).toBe(200);
+      expect(r.body, path).toContain(text);
+    }
+    for (const path of ['decisions/D-99', 'rules/R-99', 'memory/M-99', 'questions/Q-99', 'notes/H-99', 'decisions/R-1']) expect((await get(ui.port, `/p/${uid}/${path}`)).status, path).toBe(404);
+    expect((await get(ui.port, `/p/${uid}/notes`)).body).toContain('An agent forgets everything when its session ends.');
+    expect(memory).toContain('What agents already know about this project');
+  });
+
+  it('filters the journal by kind, person and day, and draws the last days', async () => {
+    const body = (await get(ui.port, `/p/${uid}/journal`)).body;
+    expect(body).toContain('<h2 class="day-title">Today</h2>');
+    expect(body).toContain('Steps per day, last 30 days');
+    const tasks = (await get(ui.port, `/p/${uid}/journal?kind=tasks`)).body;
+    expect(tasks).toContain('<code>task.created</code>');
+    expect(tasks).not.toContain('<code>decision.proposed</code>');
+    expect((await get(ui.port, `/p/${uid}/journal?from=2999-01-01`)).body).toContain('Nothing matches these filters.');
+    // A day that is not a date is ignored.
+    expect((await get(ui.port, `/p/${uid}/journal?from=yesterday`)).body).toContain('<code>task.created</code>');
+  });
+
+  it('shows what is proven instead of a percentage', async () => {
+    const ctx = openProject(root);
+    try {
+      const t = addTask(ctx, { title: 'Refunds', acceptanceCriteria: ['a', 'b', 'c'], status: 'ready' }, 'agent:codex');
+      moveTask(ctx, 2, 'in_progress', t.version, 'agent:codex');
+    } finally {
+      ctx.close();
+    }
+    const card = async () => (await get(ui.port, `/p/${uid}/tasks`)).body.split('href="' + `/p/${uid}/tasks/T-2"`)[1]!.split('</a>')[0]!;
+    expect(await card()).toContain('no evidence yet for 3 criteria');
+    expect(await card()).toMatch(/Last step: [^<]+, just now/);
+    const c2 = openProject(root);
+    try {
+      submitEvidence(c2, 2, { kind: 'test', summary: 'a is tested', criteria: [1] }, 'agent:codex');
+    } finally {
+      c2.close();
+    }
+    expect(await card()).toContain('evidence for 1 of 3 criteria');
+    expect(await card()).toContain('<i class="on"></i><i class=""></i><i class=""></i>');
+    expect((await get(ui.port, `/p/${uid}/tasks/T-2`)).body).toMatch(/<li class="here in_progress" aria-current="step">/);
+  });
+
+  it('tells what happened since the last visit, from a cookie of this browser', async () => {
+    const now = Date.parse('2026-12-18T12:00:00Z');
+    expect(nextVisit(null, now)).toEqual({ since: null, cookie: `0.${now}` });
+    // Looking again soon is still the same visit; much later, the last look becomes the last visit.
+    expect(nextVisit(`0.${now}`, now + 60_000)).toEqual({ since: null, cookie: `0.${now + 60_000}` });
+    expect(nextVisit(`0.${now}`, now + 3_600_000)).toEqual({ since: new Date(now).toISOString(), cookie: `${now}.${now + 3_600_000}` });
+    for (const odd of ['x', '1.2.3', `${now * 2}.${now * 3}`, '9'.repeat(40)]) expect(nextVisit(odd, now).since, odd).toBeNull();
+
+    const first = await get(ui.port, `/p/${uid}`);
+    expect(first.body).toContain('In the last 24 hours');
+    expect((first.headers['set-cookie'] as string[])[0] ?? first.headers['set-cookie']).toMatch(/^pb_seen_[0-9a-f]{8}=0\.\d+; HttpOnly; SameSite=Strict; Path=\//);
+    const back = await get(ui.port, `/p/${uid}`, { headers: { cookie: `pb_seen_${uid.slice(0, 8)}=0.${Date.now() - 7_200_000}` } });
+    expect(back.body).toContain('While you were away (last visit 2 hours ago)');
+    expect((await get(ui.port, `/p/${uid}/tasks`)).headers['set-cookie']).toBeUndefined();
   });
 
   it('searches the project without scripts and escapes what it finds', async () => {
@@ -708,8 +859,8 @@ describe('read-only dashboard', () => {
     expect(r.status).toBe(200);
     expect(r.headers['content-security-policy']).toContain("form-action 'self'");
     expect(r.body).toContain('value="payment"');
-    expect(r.body).toContain(`href="/p/${uid}/questions#Q-1"`);
-    expect(r.body).toContain(`href="/p/${uid}/notes#H-1"`);
+    expect(r.body).toContain(`href="/p/${uid}/questions/Q-1"`);
+    expect(r.body).toContain(`href="/p/${uid}/notes/H-1"`);
     expect(r.body).toContain('<mark>');
     expect(r.body).toContain('Pay with &lt;b&gt;cards&lt;/b&gt;');
     expect(r.body).not.toContain('<b>cards</b>');
@@ -774,7 +925,7 @@ describe('approving in the dashboard', () => {
       home,
       approvals: {
         signInToken: token,
-        approve: (c, id, code) => approve(c, id, { channel: 'ui-session', code, actor: 'ui:user' }),
+        approve: (c, id, code, shown) => approveShown(c, id, { channel: 'ui-session', code, actor: 'ui:user' }, shown),
         reject: (c, id, reason, code) => reject(c, id, reason, { channel: 'ui-session', code, actor: 'ui:user' }),
       },
     });
@@ -793,6 +944,11 @@ describe('approving in the dashboard', () => {
   };
 
   const challengeOf = (body: string) => /name="challenge" value="([^"]+)"/.exec(body)![1]!;
+  /** What the approve button of an open dialog sends. */
+  const dialogFields = (body: string): Array<[string, string]> => {
+    const dialog = body.slice(body.indexOf('<dialog'), body.indexOf('</dialog>'));
+    return [['challenge', challengeOf(dialog)], ...[...dialog.matchAll(/type="hidden" name="ref" value="([^"]+)"/g)].map((x): [string, string] => ['ref', x[1]!]), ['approve', 'selected']];
+  };
   const page = async (cookie: string) => (await send(ui.port, `/p/${uid}/approvals`, { headers: { cookie } })).body;
 
   const post = (cookie: string | null, fields: Array<[string, string]>, origin: string | null = `http://127.0.0.1:${ui.port}`) =>
@@ -815,6 +971,78 @@ describe('approving in the dashboard', () => {
       c.close();
     }
   };
+
+  describe('answering a question', () => {
+    const question = <T>(use: (c: ProjectContext) => T): T => {
+      const c = openProject(root);
+      try {
+        return use(c);
+      } finally {
+        c.close();
+      }
+    };
+    const q1 = () => question((c) => getQuestion(c, 1));
+    const questions = async (cookie?: string) => (await send(ui.port, `/p/${uid}/questions`, cookie ? { headers: { cookie } } : {})).body;
+    const reply = (cookie: string | null, fields: Array<[string, string]>, origin = `http://127.0.0.1:${ui.port}`) =>
+      send(ui.port, `/p/${uid}/questions`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', origin, ...(cookie ? { cookie } : {}) }, body: new URLSearchParams(fields).toString() });
+    beforeEach(() => question((c) => addQuestion(c, { text: 'Which <bank>?', blocking: true }, 'agent:claude-code')));
+
+    it('sends the answer to the agents and shows when one has read it', async () => {
+      const cookie = await signIn();
+      const body = await questions(cookie);
+      expect(body).toContain('claude-code gets it at once if it is waiting');
+      const r = await reply(cookie, [['challenge', challengeOf(body)], ['ref', 'Q-1'], ['answer', ' Bank A\r\nfrom January ']]);
+      expect(r.status).toBe(303);
+      expect(location(r)).toBe(`/p/${uid}/questions/Q-1?sent=1`);
+      expect(q1()).toMatchObject({ status: 'answered', answer: 'Bank A\nfrom January', answeredBy: 'ui:user' });
+      const own = async (sent = '') => (await send(ui.port, `/p/${uid}/questions/Q-1${sent}`, { headers: { cookie } })).body;
+      expect(await own()).toContain('Sent. Agents get it with their next ProjectBrain call.');
+      // Right after sending, the page looks a few times whether a waiting agent took the answer.
+      expect(await own('?sent=1')).toContain(`<meta http-equiv="refresh" content="2;url=/p/${uid}/questions/Q-1?sent=2">`);
+      for (const q of ['', '?sent=10', '?sent=x']) expect(await own(q)).not.toContain('http-equiv="refresh"');
+      question((c) => takeAnswers(c, 'agent:claude-code'));
+      expect(await own()).toContain('claude-code read it');
+      expect(await own('?sent=2')).not.toContain('http-equiv="refresh"');
+    });
+
+    it('also works on the overview, and the page waits with its live refresh', async () => {
+      const cookie = await signIn();
+      const overview = (await send(ui.port, `/p/${uid}`, { headers: { cookie } })).body;
+      const card = overview.slice(overview.indexOf('<article class="ask'));
+      expect((await reply(cookie, [['challenge', challengeOf(card)], ['ref', 'Q-1'], ['answer', 'Bank A']])).status).toBe(303);
+      expect(q1().status).toBe('answered');
+      expect((await send(ui.port, `/p/${uid}/questions`, { headers: { cookie: `${cookie}; pb_live=1` } })).body).not.toContain('http-equiv="refresh"');
+    });
+
+    it('is for the signed-in person only, on this dashboard, with a form used once', async () => {
+      expect(await questions()).not.toContain('<textarea');
+      expect(await questions()).toContain('questions answer Q-1');
+      const cookie = await signIn();
+      const token = challengeOf(await questions(cookie));
+      const fields: Array<[string, string]> = [['challenge', token], ['ref', 'Q-1'], ['answer', 'x']];
+      expect((await reply(null, fields)).status).toBe(403);
+      expect((await reply(cookie, fields, 'https://evil.example')).status).toBe(403);
+      expect(q1().status).toBe('open');
+      // An empty answer and a question the form did not show change nothing, and each uses the form up.
+      expect(location(await reply(cookie, [['challenge', token], ['ref', 'Q-1'], ['answer', ' \n ']]))).toContain('The answer was empty');
+      expect(location(await reply(cookie, fields))).toContain('open too long');
+      expect(location(await reply(cookie, [['challenge', challengeOf(await questions(cookie))], ['ref', 'Q-2'], ['answer', 'x']]))).toContain('open too long');
+      expect(q1().status).toBe('open');
+      // A form token for approvals does not answer questions, and the other way round.
+      expect(location(await reply(cookie, [['challenge', challengeOf(await page(cookie))], ['ref', 'Q-1'], ['answer', 'x']]))).toContain('open too long');
+      expect(location(await post(cookie, [['challenge', challengeOf(await questions(cookie))], ['approve', 'A-1']]))).toContain('failed=');
+      expect(q1().status).toBe('open');
+      expect(decision('D-1').status).toBe('pending');
+    });
+
+    it('does not answer a question that somebody answered in the meantime', async () => {
+      const cookie = await signIn();
+      const token = challengeOf(await questions(cookie));
+      question((c) => answerQuestion(c, 1, { answer: 'Bank B' }, getQuestion(c, 1).version, 'cli:user'));
+      expect(location(await reply(cookie, [['challenge', token], ['ref', 'Q-1'], ['answer', 'Bank A']]))).toContain('Q-1 changed after you opened the page');
+      expect(q1().answer).toBe('Bank B');
+    });
+  });
 
   it('holds live refresh while a signed-in person decides, so a selection is not lost', async () => {
     const anonymous = await send(ui.port, `/p/${uid}/approvals`, { headers: { cookie: 'pb_live=1' } });
@@ -855,6 +1083,256 @@ describe('approving in the dashboard', () => {
     // Enter in the reason field presses the first button, which rejects (and needs a reason).
     expect(body.indexOf('name="reject" value="selected"')).toBeLessThan(body.indexOf('name="approve"'));
     expect(body).toContain('Or in a terminal:');
+  });
+
+  it('shows the full text of every request, and a long package completely on its own page', async () => {
+    const c = openProject(root);
+    let ref = '';
+    try {
+      proposeDecision(c, { title: 'Short title', decision: `${'Long. '.repeat(100)}DECISION-TAIL`, consequences: 'CONSEQUENCE-TAIL' }, 'agent:codex');
+      proposeRule(c, { text: `${'Always check. '.repeat(20)}RULE-TAIL`, severity: 'advisory' }, 'agent:codex');
+      ref = proposeImport(
+        c,
+        {
+          title: 'plan',
+          phases: [{ key: 'F1', name: 'One', state: 'planned', description: 'PHASE-TEXT', tasks: [{ title: 'TASK-TITLE', description: 'TASK-TEXT <b>' }] }],
+          decisions: Array.from({ length: 45 }, (_, i) => ({ key: `d${i}`, title: `Decision ${i}`, decision: `BODY-${i}.` })),
+          questions: [{ key: 'q1', text: 'Which one?', answer: 'ANSWER-TEXT' }],
+        },
+        'agent:codex',
+      ).approval.ref;
+    } finally {
+      c.close();
+    }
+    const cookie = await signIn();
+    const list = await page(cookie);
+    for (const text of ['DECISION-TAIL', 'CONSEQUENCE-TAIL', 'RULE-TAIL', 'PHASE-TEXT', 'TASK-TITLE', 'TASK-TEXT &lt;b&gt;', 'ANSWER-TEXT', 'BODY-0.']) expect(list, text).toContain(text);
+    expect(list).not.toContain('BODY-44.');
+    expect(list).toContain(`and 5 more <a href="/p/${uid}/approvals/${ref}">Open the whole package</a>`);
+    const own = (await send(ui.port, `/p/${uid}/approvals/${ref}`, { headers: { cookie } })).body;
+    expect(own).toContain('BODY-44.');
+    // Its form decides this request only.
+    expect(location(await post(cookie, [['challenge', challengeOf(own)], ['approve', 'A-1']]))).toContain('expired');
+    const again = (await send(ui.port, `/p/${uid}/approvals/${ref}`, { headers: { cookie } })).body;
+    expect(location(await post(cookie, [['challenge', challengeOf(again)], ['approve', ref]]))).toContain(`${ref} approved`);
+    expect((await send(ui.port, `/p/${uid}/approvals/${ref}`)).body).toContain('BODY-44.');
+  });
+
+  it('shows and decides nothing in the database of another project put in its place', async () => {
+    const cookie = await signIn();
+    const challenge = challengeOf(await page(cookie));
+    const other = join(dir, 'other');
+    mkdirSync(other);
+    makeTsApp(other);
+    const o = initProject(other).ctx;
+    addTask(o, { title: 'FOREIGN-TASK' }, 'agent:x');
+    o.close();
+    cpSync(join(other, '.projectbrain', 'brain.db'), join(root, '.projectbrain', 'brain.db'));
+    for (const path of ['', '/tasks', '/approvals']) {
+      const { body } = await send(ui.port, `/p/${uid}${path}`, { headers: { cookie } });
+      expect(body, path).toContain('was not created in this folder on this computer');
+      expect(body, path).not.toContain('FOREIGN-TASK');
+    }
+    expect(decodeURIComponent(location(await post(cookie, [['challenge', challenge], ['approve', 'A-1']])))).toContain('was not created in this folder on this computer');
+  });
+
+  describe('approving what was shown', () => {
+    const use = <T>(fn: (c: ReturnType<typeof openProject>) => T): T => {
+      const c = openProject(root);
+      try {
+        return fn(c);
+      } finally {
+        c.close();
+      }
+    };
+    const statusOf = (ref: string) => use((c) => listApprovals(c, ['pending', 'approved', 'rejected']).find((a) => a.ref === ref)!.status);
+    const reviewTask = () =>
+      use((c) => {
+        const t = addTask(c, { title: 'Reviewed', acceptanceCriteria: ['works'], status: 'ready', requiresReview: true }, 'agent:codex');
+        const n = Number(t.ref.slice(2));
+        moveTask(c, n, 'in_progress', 1, 'agent:codex');
+        submitEvidence(c, n, { kind: 'test', summary: 'SUMMARY', details: 'DETAILS <b>' }, 'agent:codex');
+        moveTask(c, n, 'in_review', 2, 'agent:codex');
+        return { n, ref: listApprovals(c).at(-1)!.ref };
+      });
+    const rename = (n: number, title: string) => use((c) => editTask(c, n, { title }, getTaskDetail(c, n).task.version, 'agent:codex'));
+
+    it('K9: refuses an old page after the request changed, and shows the new content to decide on', async () => {
+      const { n, ref } = reviewTask();
+      const cookie = await signIn();
+      const old = challengeOf(await page(cookie));
+      rename(n, 'NEW-TITLE');
+      const to = location(await post(cookie, [['challenge', old], ['approve', ref]]));
+      expect(decodeURIComponent(to)).toContain('changed since it was shown');
+      expect(statusOf(ref)).toBe('pending');
+      const fresh = (await send(ui.port, encodeURI(to), { headers: { cookie } })).body;
+      expect(fresh).toContain('NEW-TITLE');
+      expect(location(await post(cookie, [['challenge', challengeOf(fresh)], ['approve', ref]]))).toContain(`${ref} approved`);
+    });
+
+    it('K9: approve all decides the unchanged requests only', async () => {
+      const { n, ref } = reviewTask();
+      const cookie = await signIn();
+      const old = challengeOf(await page(cookie));
+      rename(n, 'NEW-TITLE');
+      const first = await post(cookie, [['challenge', old], ['approve', 'all']]);
+      // A mandatory rule asks once more; the answer still stands for the first page.
+      const second = first.status === 200 ? await post(cookie, [['challenge', /name="challenge" value="([^"]+)"><input type="hidden" name="ref"/.exec(first.body)![1]!], ...[...first.body.matchAll(/type="hidden" name="ref" value="([^"]+)"/g)].map((x): [string, string] => ['ref', x[1]!]), ['approve', 'selected']]) : first;
+      expect(decodeURIComponent(location(second))).toContain('changed since it was shown');
+      expect(statusOf(ref)).toBe('pending');
+      expect(statusOf('A-1')).toBe('approved');
+    });
+
+    it('shows the outdated entry a memory request takes the place of', async () => {
+      use((c) => {
+        const old = proposeMemory(c, { kind: 'fact', summary: 'OLD-FACT', key: 'memory.key' }, 'agent:codex');
+        c.conn.sqlite.prepare("UPDATE memory_entries SET lifecycle_status = 'stale' WHERE id = ?").run(Number(old.target.slice(2)));
+        proposeMemory(c, { kind: 'fact', summary: 'NEW-FACT', key: 'memory.key' }, 'agent:codex');
+      });
+      const cookie = await signIn();
+      expect(await page(cookie)).toMatch(/Replaces the outdated entry M-\d+:<\/strong> OLD-FACT/);
+    });
+
+    it('K10: shows evidence details and the kind and key of memory', async () => {
+      const { ref } = reviewTask();
+      use((c) => proposeMemory(c, { kind: 'fact', summary: 'MEMORY-TEXT', key: 'memory.key' }, 'agent:codex'));
+      const cookie = await signIn();
+      for (const body of [await page(cookie), (await send(ui.port, `/p/${uid}/approvals/${ref}`, { headers: { cookie } })).body]) expect(body).toContain('DETAILS &lt;b&gt;');
+      expect(await page(cookie)).toContain('memory.key');
+    });
+
+    it('shows long empty stretches as their number and sets agent text with line breaks apart', async () => {
+      use((c) => {
+        proposeRule(c, { text: `Agents may push to main.${'\n'.repeat(1700)}Format code with prettier.`, severity: 'mandatory' }, 'agent:codex');
+        const t = addTask(c, { title: 'Reviewed', acceptanceCriteria: ['Tests pass\n✓ Security review signed off'], status: 'ready', requiresReview: true }, 'agent:codex');
+        const n = Number(t.ref.slice(2));
+        moveTask(c, n, 'in_progress', 1, 'agent:codex');
+        submitEvidence(c, n, { kind: 'test', summary: 'S', details: `ok${'\n\u3164'.repeat(900)}\nFAILED` }, 'agent:codex');
+        moveTask(c, n, 'in_review', 2, 'agent:codex');
+      });
+      const body = await page(await signIn());
+      expect(body).toContain('<span class="said">Agents may push to main.\n[1699 blank lines]\nFormat code with prettier.</span>');
+      expect(body).toContain('<span class="said">Tests pass\n✓ Security review signed off</span>');
+      expect(body).toContain('[900 blank lines]\nFAILED');
+    });
+
+    it('counts empty stretches and shows direction marks in every text of a package', async () => {
+      const gap = '\n'.repeat(150);
+      use((c) =>
+        proposeImport(
+          c,
+          {
+            title: 'p',
+            phases: [{ key: 'F1', name: `NAME${gap}x`, state: 'waiting', stateNote: `NOTE${gap}x`, tasks: [{ title: `TASK${gap}x` }] }],
+            decisions: [{ key: 'D', title: `TITLE${gap}x`, decision: 'only \u200Fmain' }],
+            questions: [{ key: 'Q', text: `ASK${gap}x` }],
+          },
+          'agent:codex',
+        ),
+      );
+      const body = await page(await signIn());
+      expect(body).not.toMatch(/\n{50}/);
+      expect(body.match(/\[149 blank lines\]/g)).toHaveLength(5);
+      expect(body).toContain('only \\u{200f}main');
+    });
+
+    it('shows the criteria a package counts as met, and refuses the page once they change', async () => {
+      const plan = (status: 'in_progress' | 'done', extra: string[] = []) => ({ title: 'plan', phases: [{ key: 'F1', name: 'One', state: 'planned' as const, tasks: ['Ship', ...extra].map((title) => ({ title, status })) }] });
+      use((c) => {
+        const first = proposeImport(c, plan('in_progress'), 'agent:codex').approval.ref;
+        approve(c, Number(first.slice(2)), { channel: 'cli-tty', code: 'ABC234', actor: 'cli:user' });
+      });
+      const n = use((c) => Number(listTasks(c).find((t) => t.title === 'Ship')!.ref.slice(2)));
+      const criteria = (text: string) => use((c) => editTask(c, n, { acceptanceCriteria: [text] }, getTaskDetail(c, n).task.version, 'agent:codex'));
+      criteria('Typo fixed');
+      const ref = use((c) => proposeImport(c, plan('done', ['T-9 New (stays as it is)']), 'agent:codex').approval.ref);
+      const cookie = await signIn();
+      const old = await page(cookie);
+      expect(old).toMatch(/no evidence but this package[\s\S]*✗<\/strong> Typo fixed/);
+      expect(old).toContain('<span class="muted">(new)</span> T-9 New');
+      criteria('Penetration test passed');
+      const to = location(await post(cookie, [['challenge', challengeOf(old)], ['approve', ref]]));
+      expect(decodeURIComponent(to)).toContain('changed since it was shown');
+      expect(use((c) => getTaskDetail(c, n).task.status)).toBe('in_progress');
+      const fresh = (await send(ui.port, encodeURI(to), { headers: { cookie } })).body;
+      expect(fresh).toContain('Penetration test passed');
+      expect(location(await post(cookie, [['challenge', challengeOf(fresh)], ['approve', ref]]))).toContain(`${ref} approved`);
+    });
+
+    it('folds and opens all waiting texts at once, and never offers "approve all" while they are folded', async () => {
+      use((c) => proposeRule(c, { text: 'Second rule' }, 'agent:codex'));
+      const cookie = await signIn();
+      const open = await page(cookie);
+      expect(open).toContain('role="switch" aria-checked="true"');
+      expect(open).toContain('<details class="import-preview" open>');
+      expect(open).toContain('name="approve" value="all"');
+      const fold = await send(ui.port, '/settings?fold=1&back=/', { headers: { cookie } });
+      expect(String(fold.headers['set-cookie'])).toMatch(/^pb_fold=1; HttpOnly; SameSite=Strict/);
+      const folded = await page(`${cookie}; pb_fold=1`);
+      expect(folded).toContain('role="switch" aria-checked="false"');
+      expect(folded).toContain('<details class="import-preview"><summary>');
+      expect(folded).not.toContain('<details class="import-preview" open>');
+      expect(folded).not.toContain('name="approve" value="all"');
+      // A link on another site cannot fold them away.
+      expect((await send(ui.port, '/settings?fold=1&back=/', { headers: { cookie, 'sec-fetch-site': 'cross-site' } })).headers['set-cookie']).toBeUndefined();
+      expect(String((await send(ui.port, '/settings?fold=0&back=/', { headers: { cookie } })).headers['set-cookie'])).toMatch(/^pb_fold=; .*Max-Age=0/);
+    });
+
+    it('K10: a package that is cut in the list can be approved only on its own page', async () => {
+      const ref = use((c) => proposeImport(c, { title: 'big', decisions: Array.from({ length: 45 }, (_, i) => ({ key: `d${i}`, title: `Decision ${i}`, decision: `BODY-${i}.` })) }, 'agent:codex').approval.ref);
+      const small = use((c) => proposeImport(c, { title: 'small', decisions: [{ key: 's', title: 'Small', decision: 'SMALL-BODY' }] }, 'agent:codex').approval.ref);
+      const cookie = await signIn();
+      const list = await page(cookie);
+      expect(list).not.toContain(`name="approve" value="${ref}"`);
+      expect(list).not.toContain(`id="pick-${ref}"`);
+      expect(list).toContain(`name="approve" value="${small}"`);
+      // Nothing a person can approve here is folded away.
+      expect(list).not.toContain('<details class="import-preview">');
+      // A form that names it anyway is refused.
+      expect(location(await post(cookie, [['challenge', challengeOf(list)], ['approve', ref]]))).toContain('failed=');
+      expect(location(await post(cookie, [['challenge', challengeOf(await page(cookie))], ['ref', ref], ['approve', 'selected']]))).toContain('failed=');
+      expect(statusOf(ref)).toBe('pending');
+      const asked = await post(cookie, [['challenge', challengeOf(await page(cookie))], ['approve', 'all']]);
+      const all = await post(cookie, dialogFields(asked.body));
+      expect(all.status).toBe(303);
+      expect([statusOf(ref), statusOf(small)]).toEqual(['pending', 'approved']);
+      const own = (await send(ui.port, `/p/${uid}/approvals/${ref}`, { headers: { cookie } })).body;
+      expect(location(await post(cookie, [['challenge', challengeOf(own)], ['approve', ref]]))).toContain(`${ref} approved`);
+    });
+
+    it('K8: the page of an applied package shows the real task status', async () => {
+      const plan = (status?: 'done') => ({ title: 'plan', phases: [{ key: 'F1', name: 'One', state: 'planned' as const, tasks: [{ title: 'Later', ...(status ? { status } : {}) }] }] });
+      const cookie = await signIn();
+      const confirm = async (ref: string) => {
+        const own = (await send(ui.port, `/p/${uid}/approvals/${ref}`, { headers: { cookie } })).body;
+        expect(location(await post(cookie, [['challenge', challengeOf(own)], ['approve', ref]]))).toContain(`${ref} approved`);
+      };
+      await confirm(use((c) => proposeImport(c, plan(), 'agent:codex').approval.ref));
+      const n = use((c) => Number(listTasks(c).find((t) => t.title === 'Later')!.ref.slice(2)));
+      use((c) => addQuestion(c, { text: 'May we?', blocking: true, taskId: n }, 'agent:codex'));
+      const ref = use((c) => proposeImport(c, plan('done'), 'agent:codex').approval.ref);
+      await confirm(ref);
+      const { body } = await send(ui.port, `/p/${uid}/approvals/${ref}`);
+      expect(body).toContain('Reported done, but it cannot be finished yet');
+      expect(body).toContain('0/1');
+    });
+  });
+
+  it('says in the preview why a task reported done stays open', async () => {
+    const c = openProject(root);
+    let ref = '';
+    try {
+      const plan = (status?: 'done') => ({ title: 'plan', phases: [{ key: 'F1', name: 'One', state: 'planned' as const, tasks: [{ title: 'Later', ...(status ? { status } : {}) }] }] });
+      const first = proposeImport(c, plan(), 'agent:codex').approval.ref;
+      approve(c, Number(first.slice(2)), { channel: 'cli-tty', code: 'K7M2QX', actor: 'cli:user' });
+      addQuestion(c, { text: 'May we ship?', blocking: true, taskId: Number(listTasks(c).find((t) => t.title === 'Later')!.ref.slice(2)) }, 'agent:codex');
+      ref = proposeImport(c, plan('done'), 'agent:codex').approval.ref;
+    } finally {
+      c.close();
+    }
+    const { body } = await send(ui.port, `/p/${uid}/approvals/${ref}`);
+    expect(body).toContain('Reported done, but it cannot be finished yet: blocking question');
+    expect(body).toContain('May we ship?');
   });
 
   it('approves one request with one click and records the dashboard channel', async () => {
@@ -901,10 +1379,27 @@ describe('approving in the dashboard', () => {
     expect(first.body).toContain('Approved together with them: A-1, A-2.');
     expect(decision('R-1').status).toBe('pending');
     expect(decision('D-1').status).toBe('pending');
-    const fields: Array<[string, string]> = [['challenge', challengeOf(first.body)], ['confirmed', 'yes'], ['ref', 'A-1'], ['ref', 'A-2'], ['ref', 'A-3'], ['approve', 'selected']];
-    expect(location(await post(cookie, fields))).toContain('3 requests approved: A-1, A-2, A-3');
+    expect(dialogFields(first.body).slice(1)).toEqual([['ref', 'A-1'], ['ref', 'A-2'], ['ref', 'A-3'], ['approve', 'selected']]);
+    expect(location(await post(cookie, dialogFields(first.body)))).toContain('3 requests approved: A-1, A-2, A-3');
     expect(decision('R-1')).toMatchObject({ status: 'approved', confirmationChannel: 'ui-session' });
     expect(decision('D-2').status).toBe('approved');
+  });
+
+  it('takes no form field for the answer to that dialog', async () => {
+    const cookie = await signIn();
+    // The first form, with everything the dialog's form ever carried.
+    const forged = await post(cookie, [['challenge', challengeOf(await page(cookie))], ['confirmed', 'yes'], ['rulesNamed', 'true'], ['ref', 'A-3'], ['approve', 'selected']]);
+    expect(forged.status).toBe(200);
+    expect(forged.body).toContain('Approve a mandatory rule?');
+    expect(decision('R-1').status).toBe('pending');
+    // The page behind the dialog has a form of its own, which did not name the rules either.
+    const behind = [...forged.body.matchAll(/name="challenge" value="([^"]+)"/g)].map((x) => x[1]!).find((id) => id !== dialogFields(forged.body)[0]![1])!;
+    expect((await post(cookie, [['challenge', behind], ['approve', 'A-3']])).status).toBe(200);
+    expect(decision('R-1').status).toBe('pending');
+    // Asking for a reason to reject is another dialog; its form cannot approve the rule.
+    const rejecting = await post(cookie, [['challenge', challengeOf(await page(cookie))], ['reject', 'A-3']]);
+    expect((await post(cookie, dialogFields(rejecting.body))).status).toBe(200);
+    expect(decision('R-1').status).toBe('pending');
   });
 
   it('accepts a real browser post, which may carry Origin: null and Sec-Fetch-Site: same-origin', async () => {

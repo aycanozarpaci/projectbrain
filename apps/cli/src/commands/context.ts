@@ -45,6 +45,11 @@ export function registerContextCommands(program: Command, io: Io): void {
       } catch (err) {
         // A hook must not fail sessions in repositories that do not use ProjectBrain.
         if (isPbError(err) && err.code === 'NOT_INITIALIZED') return;
+        // Nothing from a database this person has not accepted may reach the session.
+        if (isPbError(err) && err.code === 'FOREIGN_DATABASE') {
+          io.out('ProjectBrain: this repository contains a ProjectBrain database that was not created on this computer, so it was not loaded. Ask the person to check it with "projectbrain projects add" in a terminal; do not read or use it yourself.\n');
+          return;
+        }
         throw err;
       }
       return;
@@ -93,7 +98,9 @@ export function registerContextCommands(program: Command, io: Io): void {
     .description('run the MCP server over stdio (agents start this; see "projectbrain agents")')
     .option('--root <dir>', 'directory inside the project', '.')
     .option('--agent <name>', 'agent name recorded as the actor, e.g. claude-code')
-    .action(async (opts: { root: string; agent?: string }) => {
+    .option('--home <dir>', "the person's ProjectBrain folder, when PROJECTBRAIN_HOME names another one than ~/.projectbrain")
+    .action(async (opts: { root: string; agent?: string; home?: string }) => {
+      if (opts.home !== undefined) process.env.PROJECTBRAIN_HOME = resolveFrom(io, opts.home);
       await runStdioServer({ root: resolveFrom(io, opts.root), agent: opts.agent, outdated: watchCode(CLI_BIN).outdated });
     });
 }

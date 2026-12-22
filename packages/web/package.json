@@ -1,6 +1,6 @@
 {
   "name": "@projectbrain/web",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "license": "Apache-2.0",
@@ -15,9 +15,13 @@
   ],
   "dependencies": {
     "@projectbrain/core": "workspace:*",
-    "@projectbrain/shared": "workspace:*"
+    "@projectbrain/shared": "workspace:*",
+    "d3-array": "^3.2.5",
+    "d3-shape": "^3.2.1"
   },
   "devDependencies": {
+    "@types/d3-array": "^3.2.2",
+    "@types/d3-shape": "^3.2.0",
     "lucide-static": "^1.94.0"
   }
 }

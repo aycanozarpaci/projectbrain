@@ -12,6 +12,8 @@ const ICONS = [
   'layout-dashboard', 'link', 'list-checks', 'message-square-text', 'monitor', 'moon', 'scale',
   'scroll-text', 'search', 'settings', 'shield-check', 'square-kanban', 'sun', 'x',
   'circle-dashed', 'circle', 'loader', 'eye', 'ban', 'sliders-horizontal', 'calendar', 'plus', 'sparkles', 'users',
+  'chevron-left', 'folder-open', 'history', 'palette', 'plug', 'rotate-ccw', 'server',
+  'arrow-right', 'arrow-up-right', 'check-check', 'send-horizontal',
 ];
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');

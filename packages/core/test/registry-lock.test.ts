@@ -1,5 +1,5 @@
-import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, utimesSync, writeFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -52,6 +52,19 @@ describe('registry lock', () => {
     registerProject({ uid: uid(3), name: 'three', root: join(home, 'three') }, home);
     expect(readRegistry(home).map((p) => p.name)).toEqual(['three']);
     expect(existsSync(lock)).toBe(false);
+  });
+
+  it('takes over at once from a process that is gone, never from one that runs', () => {
+    const lock = `${registryPath(home)}.lock`;
+    let mine = '';
+    withRegistryLock(home, () => (mine = readFileSync(lock, 'utf8')));
+    const heldBy = (pid: number | undefined) => writeFileSync(lock, mine.replace(/^\d+/, String(pid)));
+    heldBy(spawnSync(process.execPath, ['-e', '']).pid);
+    expect(withRegistryLock(home, () => 'ran', { waitMs: 1000 })).toBe('ran');
+    heldBy(process.pid);
+    expect(() => withRegistryLock(home, () => 'ran', { waitMs: 200 })).toThrow(/held by another/);
+    writeFileSync(lock, mine.replace(/^\d+ \S+/, '1 another-computer'));
+    expect(() => withRegistryLock(home, () => 'ran', { waitMs: 200 })).toThrow(/held by another/);
   });
 
   it('keeps every entry when several processes register at the same time', async () => {

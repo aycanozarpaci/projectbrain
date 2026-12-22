@@ -7,8 +7,9 @@
 const DENIED_DIRS = new Set(['.ssh', '.aws', '.gnupg', '.docker', '.kube', '.azure', '.gcloud']);
 
 const DENIED_PATTERNS: readonly RegExp[] = [
-  /^\.env$/i,
-  /^\.env\./i,
+  // .env, .env.local, .env-prod, .env_old
+  /^\.env(?![a-z0-9])/i,
+  /^\.envrc$/i,
   /\.env$/i,
   /\.pem$/i,
   /\.key$/i,
@@ -31,11 +32,17 @@ const DENIED_PATTERNS: readonly RegExp[] = [
   /\.tfvars(\.json)?$/i,
   /\.tfstate(\.backup)?$/i,
   /^\.htpasswd$/i,
+  /^\.vault-token$/i,
+  /^\.dockercfg$/i,
+  /^\.pgpass$/i,
+  /^\.my\.cnf$/i,
+  /^\.s3cfg$/i,
 ];
 
 /**
  * Returns "secret" when any segment of the repository-relative path is a denied directory or
- * matches a denied name pattern, otherwise null.
+ * matches a denied name pattern, otherwise null. Of a `.git` folder only `HEAD` may be read:
+ * its config, hooks and logs can hold remote addresses with tokens.
  *
  * Segments are compared the way Windows opens them: either slash separates them, trailing dots
  * and spaces are dropped (".env " opens ".env"), and a segment with ":" is refused outright,
@@ -43,10 +50,11 @@ const DENIED_PATTERNS: readonly RegExp[] = [
  */
 export function deniedReason(relPath: string): 'secret' | null {
   const segments = relPath.split(/[\\/]+/).filter((s) => s !== '');
-  for (const raw of segments) {
+  for (const [i, raw] of segments.entries()) {
     if (raw.includes(':')) return 'secret';
     const seg = raw.replace(/[. ]+$/, '');
     if (seg === '') continue;
+    if (seg.toLowerCase() === '.git' && i < segments.length - 1 && segments.slice(i + 1).join('/') !== 'HEAD') return 'secret';
     if (DENIED_DIRS.has(seg.toLowerCase())) return 'secret';
     if (DENIED_PATTERNS.some((re) => re.test(seg))) return 'secret';
   }

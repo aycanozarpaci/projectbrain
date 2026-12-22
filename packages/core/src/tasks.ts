@@ -21,7 +21,7 @@ import type { ProjectContext } from './context.js';
 import { rec, recordLanguageOf, renderRecord } from './record-language.js';
 import { nowIso } from './util.js';
 import { updateVersioned } from './versioning.js';
-import { criteriaOf, evidenceView, taskView, type EvidenceRow, type TaskRow } from './views.js';
+import { criteriaOf, evidenceView, taskView, type EvidenceRow, type QuestionRow, type TaskRow } from './views.js';
 
 /**
  * Allowed task moves. On top of these:
@@ -182,24 +182,61 @@ function evidenceRows(tx: Executor, taskId: number): EvidenceRow[] {
   return tx.select().from(tables.taskEvidence).where(eq(tables.taskEvidence.taskId, taskId)).orderBy(asc(tables.taskEvidence.id)).all();
 }
 
-/**
- * What stands between a task and completion. Evidence is an attestation: the gate checks that it
- * was recorded, not that it is true (PROJECT_SPEC "Threat model").
- */
-export function evaluateGate(tx: Executor, projectId: number, row: TaskRow): GateReport {
+/** Reads what a task waits for. */
+function waitsFor(tx: Executor, projectId: number, row: TaskRow) {
   const depIds = dependenciesOf(tx, row.id);
   const q = tables.questions;
-  return gateFrom(
-    row,
-    evidenceRows(tx, row.id),
-    depIds.length === 0 ? [] : tx.select().from(t).where(inArray(t.id, depIds)).orderBy(asc(t.id)).all(),
-    tx
+  return {
+    dependencies: depIds.length === 0 ? [] : tx.select().from(t).where(inArray(t.id, depIds)).orderBy(asc(t.id)).all(),
+    questions: tx
       .select()
       .from(q)
       .where(and(eq(q.projectId, projectId), eq(q.taskId, row.id), eq(q.status, 'open'), eq(q.blocking, true)))
       .orderBy(asc(q.id))
       .all(),
-  );
+  };
+}
+
+/** The part of the gate that no task may skip, with or without review: open dependencies and blocking questions. */
+export function blockersFrom(dependencies: readonly TaskRow[], blockingQuestions: ReadonlyArray<{ id: number; text: string }>): string[] {
+  return [
+    ...dependencies.filter((d) => d.status !== 'done').map((d) => msg('depends on {ref} ({status}): {title}', { ref: formatRef('task', d.id), status: d.status, title: d.title })),
+    ...blockingQuestions.map((open) => msg('blocking question {ref} is open: {text}', { ref: formatRef('question', open.id), text: open.text })),
+  ];
+}
+
+/** What the gates of many tasks look at, by task id, each list in id order. */
+export interface GateData {
+  dependencies: Map<number, TaskRow[]>;
+  questions: Map<number, QuestionRow[]>;
+  evidence: Map<number, EvidenceRow[]>;
+}
+
+/** Reads the gate data of many tasks at once: a few queries, however many tasks there are. */
+export function gateData(tx: Executor, projectId: number, ids: readonly number[]): GateData {
+  const data: GateData = { dependencies: new Map(), questions: new Map(), evidence: new Map() };
+  const add = <T>(map: Map<number, T[]>, id: number, value: T) => {
+    const list = map.get(id);
+    if (list === undefined) map.set(id, [value]);
+    else list.push(value);
+  };
+  const { taskDependencies: d, questions: q, taskEvidence: e } = tables;
+  for (let i = 0; i < ids.length; i += 500) {
+    const chunk = ids.slice(i, i + 500);
+    for (const r of tx.select({ taskId: d.taskId, task: t }).from(d).innerJoin(t, eq(t.id, d.dependsOnId)).where(inArray(d.taskId, chunk)).orderBy(asc(t.id)).all()) add(data.dependencies, r.taskId, r.task);
+    for (const r of tx.select().from(q).where(and(eq(q.projectId, projectId), inArray(q.taskId, chunk), eq(q.status, 'open'), eq(q.blocking, true))).orderBy(asc(q.id)).all()) add(data.questions, r.taskId!, r);
+    for (const r of tx.select().from(e).where(inArray(e.taskId, chunk)).orderBy(asc(e.id)).all()) add(data.evidence, r.taskId, r);
+  }
+  return data;
+}
+
+/**
+ * What stands between a task and completion. Evidence is an attestation: the gate checks that it
+ * was recorded, not that it is true (PROJECT_SPEC "Threat model").
+ */
+export function evaluateGate(tx: Executor, projectId: number, row: TaskRow): GateReport {
+  const { dependencies, questions } = waitsFor(tx, projectId, row);
+  return gateFrom(row, evidenceRows(tx, row.id), dependencies, questions);
 }
 
 /**
@@ -218,10 +255,7 @@ export function gateFrom(row: TaskRow, evidence: readonly EvidenceRow[], depende
 
   if (criteria.length === 0) unmet.push(msg('no acceptance criteria: agree on them and add them before finishing'));
   for (const c of coverage) if (c.evidence.length === 0) unmet.push(msg('no evidence for criterion {n}: {text}', { n: c.index, text: c.text }));
-  for (const d of dependencies) {
-    if (d.status !== 'done') unmet.push(msg('depends on {ref} ({status}): {title}', { ref: formatRef('task', d.id), status: d.status, title: d.title }));
-  }
-  for (const open of blockingQuestions) unmet.push(msg('blocking question {ref} is open: {text}', { ref: formatRef('question', open.id), text: open.text }));
+  unmet.push(...blockersFrom(dependencies, blockingQuestions));
   return { passed: unmet.length === 0, unmet, criteria: coverage };
 }
 
@@ -263,7 +297,7 @@ export function pendingReviewRequest(tx: Executor, taskId: number) {
     .get();
 }
 
-function requestReview(tx: Executor, row: TaskRow, actor: string, now: string): void {
+export function requestReview(tx: Executor, row: TaskRow, actor: string, now: string): void {
   if (pendingReviewRequest(tx, row.id) !== undefined) return;
   const request = tx
     .insert(tables.approvalRequests)

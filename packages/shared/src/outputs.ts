@@ -29,7 +29,7 @@ export type StackSummary = z.infer<typeof StackSummary>;
 
 export const SkippedFile = z.object({
   path: z.string(),
-  reason: z.enum(['secret', 'too_large', 'symlink', 'unparseable', 'visit_limit']),
+  reason: z.enum(['secret', 'too_large', 'symlink', 'unparseable', 'unreadable', 'visit_limit']),
 });
 export type SkippedFile = z.infer<typeof SkippedFile>;
 
@@ -147,6 +147,8 @@ export const MemoryView = z.object({
   verification: z.enum(VERIFICATION_STATUSES),
   provenance: z.string(),
   sources: z.array(z.object({ path: z.string(), sha256AtCapture: z.string().nullable() })),
+  /** The stale entry with the same key this one takes the place of once approved. */
+  replaces: z.string().nullable(),
   supersededBy: z.string().nullable(),
   version: z.number().int(),
   ...timestamps,
@@ -238,10 +240,11 @@ export const ContextSectionResult = z.object({
 export type ContextSectionResult = z.infer<typeof ContextSectionResult>;
 
 /**
- * What the context saved, measured the same way on both sides (about 4 characters per token):
+ * An estimate of what the context saved, made the same way on both sides (about 4 characters per token):
  * the context the agent received against opening the files whose facts reached it (only facts
  * that carry what the file is opened for count; files over 32 KB count as 32 KB). Decisions,
- * rules, tasks and notes count the same on both sides, so only those files produce savings.
+ * rules, tasks and notes count the same on both sides, so only those files produce savings. In one
+ * MCP session a file counts once per content version.
  */
 export const ContextSavings = z.object({
   deliveredTokens: z.number().int(),
@@ -426,13 +429,64 @@ export const ImportView = z.object({
       name: z.string(),
       state: z.enum(PHASE_STATES),
       stateNote: z.string().nullable(),
+      description: z.string().nullable(),
+      source: z.string().nullable(),
       tasks: z.number().int(),
+      /** Tasks that are done once the package is applied. */
       done: z.number().int(),
+      existing: z.boolean(),
+      /** For a phase an earlier import wrote: what it says now, before this package replaces it. */
+      previous: z.object({ name: z.string(), state: z.enum(PHASE_STATES).nullable(), stateNote: z.string().nullable(), description: z.string().nullable() }).nullable(),
+      items: z.array(
+        z.object({
+          /** The task this package updates, or, once applied, the one it wrote; null for a new task. */
+          task: z.string().nullable(),
+          title: z.string(),
+          /** Null for an existing task: applying changes only its status. */
+          description: z.string().nullable(),
+          /** The status before applying, null for a new task. */
+          from: z.enum(TASK_STATUSES).nullable(),
+          /** The status after applying; once applied, the one that was really written. */
+          to: z.enum(TASK_STATUSES),
+          /** Once applied: the status today, when it is no longer `to`. */
+          now: z.enum(TASK_STATUSES).nullable(),
+          /** Reported done, but its required review cannot start yet: what is missing. */
+          unmet: z.array(z.string()),
+          /**
+           * For an existing task this package finishes: its acceptance criteria, which applying
+           * counts as met on the plan's word. `met` is false for those without evidence of their own;
+           * `evidence` says what the others rest on.
+           */
+          criteria: z.array(z.object({ text: z.string(), met: z.boolean(), evidence: z.array(z.string()).default([]) })).default([]),
+        }),
+      ),
+    }),
+  ),
+  decisions: z.array(
+    z.object({
+      key: z.string(),
+      title: z.string(),
+      decision: z.string(),
+      context: z.string().nullable(),
+      phase: z.string().nullable(),
+      source: z.string().nullable(),
+      /** Imported before: title and text are the recorded ones, and applying does not change them. */
       existing: z.boolean(),
     }),
   ),
-  decisions: z.array(z.object({ key: z.string(), title: z.string(), phase: z.string().nullable() })),
-  questions: z.array(z.object({ key: z.string(), text: z.string(), answered: z.boolean(), phase: z.string().nullable() })),
+  questions: z.array(
+    z.object({
+      key: z.string(),
+      text: z.string(),
+      answered: z.boolean(),
+      answer: z.string().nullable(),
+      blocking: z.boolean(),
+      phase: z.string().nullable(),
+      source: z.string().nullable(),
+      /** Imported before: the text is the recorded one; only an open question takes the answer. */
+      existing: z.boolean(),
+    }),
+  ),
   proposedBy: z.string(),
   createdAt: z.string(),
   appliedAt: z.string().nullable(),

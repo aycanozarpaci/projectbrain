@@ -6,7 +6,7 @@
  * import it (enforced by a boundary test). See PROJECT_SPEC "Threat model" for what this does
  * and does not guarantee.
  */
-import { eq } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import { appendEvent, tables, writeTransaction, type Executor } from '@projectbrain/db';
 import {
   ActorSchema,
@@ -15,12 +15,14 @@ import {
   PbError,
   RejectInput,
   type ApprovalView,
+  type ImportView,
   type Ref, msg } from '@projectbrain/shared';
 import type { ProjectContext } from '../context.js';
-import { getLifecycleRow, transitionEntity, type LifecycleEntity } from '../memory-store.js';
+import { getLifecycleRow, transitionEntity, type LifecycleEntity, type MemoryRow } from '../memory-store.js';
+import { approvalDigest, getApproval } from '../queries.js';
 import { nowIso } from '../util.js';
 import { updateVersioned } from '../versioning.js';
-import { approvalView, type ApprovalRow } from '../views.js';
+import { approvalView, replacementOf, type ApprovalRow } from '../views.js';
 import { assertConfirmation, type ConfirmationChannel, type HumanConfirmation } from './confirmation.js';
 
 /** Approve and reject may also be confirmed in a dashboard session opened from a terminal. */
@@ -29,6 +31,7 @@ import { evaluateGate, getTaskRow } from '../tasks.js';
 import { applyImport, rejectImport } from './imports.js';
 
 export { createConfirmationCode, type ConfirmationChannel, type HumanConfirmation } from './confirmation.js';
+export { trustProject } from './projects.js';
 export { addPhase, editPhase, removePhase, waiveTaskReview } from './phases.js';
 
 function getPendingApproval(tx: Executor, projectId: number, id: number): ApprovalRow {
@@ -109,19 +112,52 @@ function returnTaskFromReview(tx: Executor, projectId: number, request: Approval
   appendEvent(tx, projectId, { type: 'handoff.noted', actor, payload: { ref: formatRef('handoff', note.id), task: ref } }, now);
 }
 
-/** Activates the proposal behind a pending approval request, or completes a task in review. */
-export function approve(ctx: ProjectContext, approvalId: number, confirmation: HumanConfirmation): ApprovalView {
+/** For a memory entry proposed with the key of a stale one: that entry makes room, and the key is returned. */
+function takeKey(tx: Executor, target: MemoryRow, actor: string, now: string): string | null {
+  const replacement = replacementOf(target);
+  if (replacement === null) return null;
+  const me = tables.memoryEntries;
+  const holder = tx
+    .select()
+    .from(me)
+    .where(and(eq(me.projectId, target.projectId), eq(me.factKey, replacement.key), inArray(me.lifecycleStatus, ['proposed', 'active', 'stale'])))
+    .get();
+  if (holder === undefined) return replacement.key;
+  if (formatRef('memory', holder.id) !== replacement.replaces) {
+    throw new PbError('INVALID_STATE', msg('key "{key}" is already used by {ref}', { key: replacement.key, ref: formatRef('memory', holder.id) }));
+  }
+  transitionEntity(tx, 'memory', holder, 'superseded', {
+    actor,
+    now,
+    event: 'memory.superseded',
+    payload: { by: formatRef('memory', target.id) },
+    extra: { supersededById: target.id },
+  });
+  return replacement.key;
+}
+
+/**
+ * Activates the proposal behind a pending approval request, or completes a task in review.
+ * `shown` is the `approvalDigest` of what the person saw. It is compared in the same transaction
+ * that writes, so an approval never covers anything that changed after it was shown.
+ */
+export function approve(ctx: ProjectContext, approvalId: number, confirmation: HumanConfirmation, shown: string): ApprovalView {
   const actor = assertConfirmation(confirmation, APPROVAL_CHANNELS);
   const channel = confirmation.channel;
   const now = nowIso();
   return writeTransaction(ctx.db, (tx) => {
     const request = getPendingApproval(tx, ctx.projectId, approvalId);
+    const detail = getApproval(ctx, approvalId);
+    if (approvalDigest(detail) !== shown) {
+      const ref = formatRef('approval', approvalId);
+      throw new PbError('APPROVAL_STALE', msg('{ref} changed since it was shown; read it again and decide on what it says now', { ref }), { ref });
+    }
     if (request.targetType === 'task') {
       approveTaskReview(tx, ctx.projectId, request, actor, now);
       return approvalView(resolveRequest(tx, request, 'approved', actor, null, now, channel));
     }
     if (request.targetType === 'import') {
-      applyImport(tx, ctx.projectId, request, actor, now);
+      applyImport(tx, ctx.projectId, request, detail.target as ImportView, actor, now);
       return approvalView(resolveRequest(tx, request, 'approved', actor, null, now, channel));
     }
     const entity: LifecycleEntity = request.targetType;
@@ -144,11 +180,14 @@ export function approve(ctx: ProjectContext, approvalId: number, confirmation: H
       });
     }
 
+    const key = entity === 'memory' ? takeKey(tx, getLifecycleRow(tx, 'memory', ctx.projectId, target.id), actor, now) : null;
+
     transitionEntity(tx, entity, target, 'active', {
       actor,
       now,
       event: `${entity}.approved`,
       verification: 'user_approved',
+      ...(key === null ? {} : { extra: { factKey: key } }),
       payload: { approval: formatRef('approval', request.id) },
     });
     return approvalView(resolveRequest(tx, request, 'approved', actor, null, now, channel));

@@ -6,7 +6,7 @@ import { projectbrainHome, withFileLock } from './registry.js';
 
 /**
  * Personal settings for this machine, in `~/.projectbrain/config.json`: the interface language
- * and the dashboard theme. They hold no project data. English is the source language; agent-facing
+ * and the dashboard's theme and color. They hold no project data. English is the source language; agent-facing
  * text (MCP tool descriptions, the context for agents) always stays English.
  */
 
@@ -14,6 +14,9 @@ export const LANGUAGES = ['en', 'tr'] as const;
 export type Language = (typeof LANGUAGES)[number];
 export const THEMES = ['auto', 'light', 'dark'] as const;
 export type Theme = (typeof THEMES)[number];
+/** The color of the dashboard's dark plates; the first is the default. */
+export const COLORS = ['pine', 'emerald', 'forest', 'petrol', 'midnight', 'plum', 'graphite'] as const;
+export type Color = (typeof COLORS)[number];
 
 export const SETTINGS_FILE = 'config.json';
 
@@ -21,11 +24,14 @@ const SettingsSchema = z
   .object({
     language: z.enum(LANGUAGES).optional(),
     theme: z.enum(THEMES).optional(),
+    color: z.enum(COLORS).optional(),
   })
   .strict();
 export type Settings = z.infer<typeof SettingsSchema>;
-export const SETTING_KEYS = ['language', 'theme'] as const;
+export const SETTING_KEYS = ['language', 'theme', 'color'] as const;
 export type SettingKey = (typeof SETTING_KEYS)[number];
+/** The values each setting takes. */
+export const SETTING_VALUES: Record<SettingKey, readonly string[]> = { language: LANGUAGES, theme: THEMES, color: COLORS };
 
 const FileSchema = z.object({ format: z.literal('projectbrain-config'), version: z.literal(1), settings: SettingsSchema }).strict();
 
@@ -58,7 +64,7 @@ export function readSettingsOrDefaults(home = projectbrainHome()): Settings {
 /** Sets (value) or removes (null) one setting. The value is validated before anything is written. */
 export function updateSetting(key: SettingKey, value: string | null, home = projectbrainHome()): Settings {
   if (!(SETTING_KEYS as readonly string[]).includes(key)) throw new PbError('VALIDATION', msg('unknown setting "{name}"; settings: {list}', { name: key, list: SETTING_KEYS.join(', ') }));
-  const allowed: readonly string[] = key === 'language' ? LANGUAGES : THEMES;
+  const allowed = SETTING_VALUES[key];
   if (value !== null && !allowed.includes(value)) throw new PbError('VALIDATION', msg('{name} must be one of: {list}', { name: key, list: allowed.join(', ') }));
   const file = settingsPath(home);
   return withFileLock(file, () => {

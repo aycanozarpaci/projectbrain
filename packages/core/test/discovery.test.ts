@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { tables, writeTransaction } from '@projectbrain/db';
 import { deniedReason } from '../src/discovery/secrets.js';
+import { createFsReader } from '../src/discovery/reader.js';
 import { runDiscovery } from '../src/discovery/run.js';
 import { checkFreshness } from '../src/freshness.js';
 import { getStatus, initProject } from '../src/project-service.js';
@@ -249,6 +250,31 @@ describe('paths', () => {
     }
     for (const p of ['package.json', 'apps/web/README.md', 'environment.ts', '.github/workflows/ci.yml']) {
       expect(deniedReason(p), p).toBeNull();
+    }
+  });
+
+  it('denies other files that usually hold secrets, and everything in .git but HEAD', () => {
+    for (const p of ['.envrc', '.env-prod', 'api/.env_local', '.vault-token', '.dockercfg', '.pgpass', '.my.cnf', '.s3cfg', '.git/config', 'sub/.git/hooks/pre-commit', '.git/logs/HEAD']) {
+      expect(deniedReason(p), p).toBe('secret');
+    }
+    for (const p of ['.git/HEAD', '.git', '.gitignore', '.environment.md', '.github/dependabot.yml']) {
+      expect(deniedReason(p), p).toBeNull();
+    }
+  });
+
+  it('looks at the real name of a file, not only at the name it was asked by', () => {
+    const root = tempDir();
+    try {
+      writeFiles(root, { '.aws/config': CANARY, '.env.local': CANARY, 'docs/a.md': 'ok' });
+      symlinkSync(join(root, '.aws'), join(root, 'cloud'), 'junction');
+      const reader = createFsReader(root);
+      const names = ['cloud/config'];
+      // The short name Windows may keep for a long one; not every drive has them.
+      if (existsSync(join(root, 'ENV~1.LOC'))) names.push('ENV~1.LOC');
+      for (const name of names) expect(() => reader.read(name), name).toThrow(/secret/);
+      expect(reader.read('docs/a.md').toString()).toBe('ok');
+    } finally {
+      removeDir(root);
     }
   });
 

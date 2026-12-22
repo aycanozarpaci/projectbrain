@@ -392,7 +392,7 @@ export const contextDeliveries = sqliteTable(
     equivalentTokens: integer('equivalent_tokens').notNull(),
     sourceFiles: integer('source_files').notNull(),
     createdAt: text('created_at').notNull(),
-    /** 'context' (pb_get_context) or 'brief' (the session-start hook's short text). */
+    /** 'context' (pb_get_context), 'brief' (the session-start hook's short text) or 'answers' (all other tool answers of an agent in one day). */
     kind: text('kind').notNull().default('context'),
     /** Version of the savings measurement; totals count only the current one (1 overcounted). */
     method: integer('method').notNull().default(1),

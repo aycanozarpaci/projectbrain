@@ -1,7 +1,8 @@
 import { Command, CommanderError, Help, type Argument, type Option } from 'commander';
 import { resolveProjectRef, useRecordCatalogs } from '@projectbrain/core';
 import { isPbError } from '@projectbrain/shared';
-import { EXIT, exitCodeFor } from './common.js';
+import { sentence } from './agent-text.js';
+import { EXIT, exitCodeFor, windowWidth } from './common.js';
 import { registerAgentCommands } from './commands/agents.js';
 import { registerConfigCommands } from './commands/config.js';
 import { registerContextCommands } from './commands/context.js';
@@ -16,6 +17,7 @@ import { registerReviewCommands } from './commands/review.js';
 import { registerWorkCommands } from './commands/work.js';
 import { cliLanguage, RECORD_CATALOGS, translate, translateText, tx, useCliLanguage } from './i18n.js';
 import type { Io } from './io.js';
+import { shown } from './safe-text.js';
 
 // The CLI also starts the MCP server and the dashboard, so this covers every writer of records.
 useRecordCatalogs(RECORD_CATALOGS);
@@ -69,7 +71,7 @@ export function buildProgram(io: Io, setExitCode: (code: number) => void = () =>
   program
     .name('projectbrain')
     .description('Local-first project memory and coordination for AI coding agents')
-    .version('1.0.0')
+    .version('1.1.0')
     .showHelpAfterError()
     .exitOverride()
     .configureOutput({ writeOut: (s) => io.out(s), writeErr: (s) => io.err(s), outputError: (s, write) => write(commanderError(s)) })
@@ -123,7 +125,9 @@ export async function main(argv: string[], io: Io): Promise<number> {
       const payload = pb ? pb.toJSON() : { code: 'INTERNAL', message: err instanceof Error ? err.message : String(err) };
       io.out(`${JSON.stringify({ error: payload }, null, 2)}\n`);
     } else {
-      io.err(`${tx('error: {message}', { message: pb ? translateText(pb.message) : err instanceof Error ? (err.stack ?? err.message) : String(err) })}\n`);
+      // A message can repeat what an agent wrote, such as the question that blocks a task.
+      const text = tx('error: {message}', { message: pb ? translateText(pb.message) : err instanceof Error ? (err.stack ?? err.message) : String(err) });
+      io.err(`${pb ? sentence(text, windowWidth(io)) : shown(text)}\n`);
     }
     return pb ? exitCodeFor(pb.code) : EXIT.error;
   } finally {

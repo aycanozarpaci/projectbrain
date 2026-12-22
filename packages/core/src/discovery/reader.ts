@@ -39,9 +39,21 @@ function isInside(root: string, target: string): boolean {
   return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel) && rel.split(sep)[0] !== '..');
 }
 
+/** The path as the file system names it: links are followed and short Windows names (ENV~1.LOC) written out. */
+function realPath(path: string): string {
+  try {
+    return realpathSync.native(path);
+  } catch {
+    return realpathSync(path);
+  }
+}
+
+/** A file or folder the system does not let us read (rights, a lock, a broken disk), as opposed to a refusal of ours. */
+export const isUnreadable = (err: unknown): boolean => !(err instanceof PbError) && typeof (err as NodeJS.ErrnoException | null)?.code === 'string';
+
 export function createFsReader(rootDir: string): SourceReader {
   const root = resolve(rootDir);
-  const realRoot = realpathSync(root);
+  const realRoot = realPath(root);
 
   const abs = (rel: string): string => {
     const p = toPosix(rel);
@@ -77,9 +89,13 @@ export function createFsReader(rootDir: string): SourceReader {
       const full = abs(p);
       const st = lstatSync(full);
       if (!st.isFile()) throw new PbError('VALIDATION', msg('"{path}" is not a regular file', { path: p }));
-      // A parent directory may be a symlink that leaves the repository.
-      if (!isInside(realRoot, realpathSync(full))) {
+      // A parent directory may be a link that leaves the repository or leads to a secret inside it.
+      const real = realPath(full);
+      if (!isInside(realRoot, real)) {
         throw new PbError('OUTSIDE_ROOT', msg('"{path}" resolves outside the repository', { path: p }));
+      }
+      if (deniedReason(toPosix(relative(realRoot, real))) !== null) {
+        throw new PbError('SECRET_ACCESS', msg('refusing to read "{path}": it matches the secret deny list', { path: p }));
       }
       return readFileSync(full);
     },

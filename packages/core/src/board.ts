@@ -2,6 +2,7 @@ import { and, count, desc, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import { tables } from '@projectbrain/db';
 import { TASK_STATUSES, type TaskStatus, type TaskView } from '@projectbrain/shared';
 import type { ProjectContext } from './context.js';
+import { likePattern } from './lists.js';
 import { dependencyMap } from './tasks.js';
 import { criteriaOf, evidenceView, taskView } from './views.js';
 
@@ -48,17 +49,12 @@ export interface Board {
 
 const t = tables.tasks;
 
-/** LIKE pattern for a literal piece of text: %, _ and the escape character match only themselves. */
-function contains(text: string): string {
-  return `%${text.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
-}
-
 function conditions(ctx: ProjectContext, filter: BoardFilter): SQL[] {
   const where: SQL[] = [eq(t.projectId, ctx.projectId)];
   const text = filter.text?.trim();
   if (text) {
     const ref = /^T-(\d+)$/i.exec(text);
-    const pattern = contains(text);
+    const pattern = likePattern(text);
     const words = sql`(${t.title} LIKE ${pattern} ESCAPE '\\' OR ${t.description} LIKE ${pattern} ESCAPE '\\')`;
     where.push(ref ? sql`(${t.id} = ${Number(ref[1])} OR ${words})` : words);
   }

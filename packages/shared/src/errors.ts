@@ -5,6 +5,8 @@ export const ERROR_CODES = [
   'NOT_FOUND',
   'VALIDATION',
   'VERSION_CONFLICT',
+  /** What a person approved is not what was shown to them any more. */
+  'APPROVAL_STALE',
   'INVALID_TRANSITION',
   'INVALID_STATE',
   'NON_INTERACTIVE',
@@ -17,6 +19,9 @@ export const ERROR_CODES = [
   'PROJECT_MISMATCH',
   'REGISTRY_INVALID',
   'REGISTRY_BUSY',
+  'FOREIGN_DATABASE',
+  /** A newer ProjectBrain already upgraded this database. */
+  'DATABASE_NEWER',
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
 

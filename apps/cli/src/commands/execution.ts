@@ -6,6 +6,7 @@ import { parseInput, PbError, PHASE_STATES } from '@projectbrain/shared';
 import { z } from 'zod';
 import { emit, EXIT, intOption, resolveFrom } from '../common.js';
 import { formatDoctor, formatNext, formatPhase, formatPhases, formatTask } from '../format-entities.js';
+import { inline, NAME_CELLS, sentence } from '../agent-text.js';
 import { tx } from '../i18n.js';
 import type { Io } from '../io.js';
 import { confirmHuman, refId, withCommon, withProject } from './shared-options.js';
@@ -63,7 +64,7 @@ export function registerExecutionCommands(program: Command, io: Io, setExitCode:
       const stateNote = opts.note === undefined ? undefined : opts.note.trim() === '' ? null : opts.note;
       const changes = { name: opts.name, description: opts.description, position: opts.position, requiresReview: opts.review, state, stateNote };
       const shown = Object.entries(changes).filter(([, v]) => v !== undefined).map(([k, v]) => `  ${k}: ${String(v)}`);
-      const confirmation = await confirmHuman(io, [tx('Change {ref} {name}:', { ref: phase.ref, name: phase.name }), ...shown], tx('change {ref}', { ref: phase.ref }));
+      const confirmation = await confirmHuman(io, [sentence(tx('Change {ref} {name}:', { ref: phase.ref, name: inline(phase.name, NAME_CELLS) }), io.columns), ...shown], tx('change {ref}', { ref: phase.ref }));
       emit(io, opts.json, editPhase(ctx, id, changes, phase.version, confirmation), formatPhase);
     }),
   );
@@ -73,7 +74,7 @@ export function registerExecutionCommands(program: Command, io: Io, setExitCode:
     withProject(io, async (ctx) => {
       const id = refId(ref, 'phase');
       const phase = getPhase(ctx, id);
-      const confirmation = await confirmHuman(io, [tx('Remove {ref} {name}', { ref: phase.ref, name: phase.name })], tx('remove {ref}', { ref: phase.ref }));
+      const confirmation = await confirmHuman(io, [sentence(tx('Remove {ref} {name}', { ref: phase.ref, name: inline(phase.name, NAME_CELLS) }), io.columns)], tx('remove {ref}', { ref: phase.ref }));
       emit(io, opts.json, removePhase(ctx, id, confirmation), (r) => `${tx('{ref} removed.', { ref: r.ref })}\n`);
     }),
   );
@@ -93,7 +94,7 @@ export function registerExecutionCommands(program: Command, io: Io, setExitCode:
       const task = getTask(ctx, id);
       const confirmation = await confirmHuman(
         io,
-        [tx('Waive the review requirement of {ref} {title}: {reason}', { ref: task.ref, title: task.title, reason: opts.reason })],
+        [sentence(tx('Waive the review requirement of {ref} {title}: {reason}', { ref: task.ref, title: inline(task.title, NAME_CELLS), reason: opts.reason }), io.columns)],
         tx('waive review for {ref}', { ref: task.ref }),
       );
       emit(io, opts.json, waiveTaskReview(ctx, id, opts.reason, confirmation), formatTask);

@@ -131,8 +131,14 @@ export const TOML_END = '# projectbrain:end';
 /** TOML basic string; JSON string escapes are a subset TOML accepts. */
 const tomlString = (s: string) => JSON.stringify(s);
 
-export function codexServerBlock(cliBinPath: string, root: string): string {
-  const args = [cliBinPath.replace(/\\/g, '/'), 'mcp', '--root', root.replace(/\\/g, '/'), '--agent', 'codex'];
+/**
+ * `home` is a PROJECTBRAIN_HOME the person set: agent clients often start servers without passing
+ * on such variables, and the server would then not know which projects are the person's.
+ */
+const homeArgs = (home: string | undefined): string[] => (home === undefined ? [] : ['--home', home.replace(/\\/g, '/')]);
+
+export function codexServerBlock(cliBinPath: string, root: string, home?: string): string {
+  const args = [cliBinPath.replace(/\\/g, '/'), 'mcp', '--root', root.replace(/\\/g, '/'), ...homeArgs(home), '--agent', 'codex'];
   return [TOML_START, '[mcp_servers.projectbrain]', 'command = "node"', `args = [${args.map(tomlString).join(', ')}]`, TOML_END].join('\n');
 }
 
@@ -185,25 +191,25 @@ export function removeCodexConfig(content: string): { content: string | null; re
   return { content: rest.trim() === '' ? null : `${rest.replace(/\s*$/, '')}${eol}`, removed: true };
 }
 
-export function mcpRegistration(agent: AgentName, cliBinPath: string, root: string): string[] {
+export function mcpRegistration(agent: AgentName, cliBinPath: string, root: string, home?: string): string[] {
   const bin = cliBinPath.replace(/\\/g, '/');
   const repo = root.replace(/\\/g, '/');
   switch (agent) {
     case 'claude':
       return [
         '# Claude Code (local scope: only you, only this project)',
-        `claude mcp add --transport stdio --scope local projectbrain -- node "${bin}" mcp --root "${repo}" --agent claude-code`,
+        `claude mcp add --transport stdio --scope local projectbrain -- node "${bin}" mcp --root "${repo}"${home === undefined ? '' : ` --home "${home.replace(/\\/g, '/')}"`} --agent claude-code`,
       ];
     case 'codex':
       return [
         `# Codex (project scope): \`projectbrain agents install --codex\` writes this to ${CODEX_CONFIG} in this repository.`,
         '# Codex reads it only when you trust the project. Do not use the global "codex mcp add": every Codex session would see this project.',
-        codexServerBlock(bin, repo),
+        codexServerBlock(bin, repo, home),
       ];
     case 'gemini':
       return [
         '# Gemini CLI: add to .gemini/settings.json (check the Gemini CLI docs for your version)',
-        JSON.stringify({ mcpServers: { projectbrain: { command: 'node', args: [bin, 'mcp', '--root', repo, '--agent', 'gemini-cli'] } } }, null, 2),
+        JSON.stringify({ mcpServers: { projectbrain: { command: 'node', args: [bin, 'mcp', '--root', repo, ...homeArgs(home), '--agent', 'gemini-cli'] } } }, null, 2),
       ];
   }
 }

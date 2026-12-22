@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { EVIDENCE_KINDS, MEMORY_KINDS, PHASE_STATES, RULE_SEVERITIES } from './enums.js';
 import { PbError } from './errors.js';
+import { cleanText } from './invisible.js';
 import { msg } from './messages.js';
 
 /** Parses untrusted input or throws a VALIDATION PbError listing every problem. */
@@ -16,25 +17,13 @@ export function parseInput<S extends z.ZodType>(schema: S, data: unknown): z.out
  * Core services parse with these schemas before touching the database.
  */
 
-/**
- * Characters that can make a screen show something other than the stored text: control characters
- * (except tab and line feed), DEL and C1 controls, direction embeddings, overrides and isolates,
- * zero-width spaces and word joiners, the byte-order mark and Unicode tag characters. Joiners
- * (U+200C, U+200D) and direction marks (U+200E, U+200F, U+061C) stay: real scripts need them.
- */
-const INVISIBLE = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200b\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff\u{e0000}-\u{e007f}]/gu;
-
-/** Text people and agents write: line breaks become "\n", invisible characters are dropped. */
-export function cleanText(value: string): string {
-  return value.replace(/\r\n?|[\u2028\u2029]/g, '\n').replace(INVISIBLE, '');
-}
-
 const text = (max: number) => z.string().transform(cleanText).pipe(z.string().trim().min(1).max(max));
 const id = z.number().int().positive();
 
 /** Who performed an action, e.g. "cli:user", "agent:claude-code", "discovery". */
 export const ActorSchema = z
   .string()
+  .max(80)
   .regex(/^[a-z][a-z0-9-]*(:[A-Za-z0-9._-]+)?$/, 'actor must look like "cli:user" or "agent:name"');
 export type Actor = z.infer<typeof ActorSchema>;
 
@@ -200,8 +189,11 @@ export const ImportTask = z.object({
   key: ImportKey.optional(),
   title: text(300),
   description: text(10_000).optional(),
-  /** in_review is left out: a review needs its own request. */
-  status: z.enum(['backlog', 'ready', 'in_progress', 'blocked', 'done']).default('backlog'),
+  /**
+   * in_review is left out: a review needs its own request. Left out, a task ProjectBrain already
+   * has keeps its status and a new one starts in the backlog.
+   */
+  status: z.enum(['backlog', 'ready', 'in_progress', 'blocked', 'done']).optional(),
 });
 export type ImportTask = z.input<typeof ImportTask>;
 

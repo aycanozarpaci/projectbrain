@@ -81,6 +81,8 @@ export interface TaskWorker {
   touchedAt: string;
   /** When the agent was last active anywhere in this project (journal or context read). */
   lastActiveAt: string;
+  /** Type of that step, e.g. "task.evidence_added". */
+  step: string;
   /** Active within `activeMinutes`: shown as working now. */
   active: boolean;
 }
@@ -103,7 +105,7 @@ export function taskWorkers(ctx: ProjectContext, refs: readonly string[], now = 
   // Status changes and edits carry the task in "ref"; evidence and notes carry it in "task".
   const rows = db
     .prepare(
-      `SELECT actor, created_at AS at,
+      `SELECT actor, type, created_at AS at,
               CASE WHEN type IN ('task.status_changed', 'task.updated') THEN json_extract(payload, '$.ref') ELSE json_extract(payload, '$.task') END AS task
          FROM events
         WHERE project_id = ? AND actor LIKE 'agent:%'
@@ -111,14 +113,14 @@ export function taskWorkers(ctx: ProjectContext, refs: readonly string[], now = 
           AND (CASE WHEN type IN ('task.status_changed', 'task.updated') THEN json_extract(payload, '$.ref') ELSE json_extract(payload, '$.task') END) IN (${marks})
         ORDER BY seq DESC`,
     )
-    .all(ctx.projectId, ...wanted) as Array<{ actor: string; at: string; task: string }>;
+    .all(ctx.projectId, ...wanted) as Array<{ actor: string; type: string; at: string; task: string }>;
   if (!rows.length) return out;
   const last = new Map(agentActivity(ctx).map((a) => [a.actor, a.lastActiveAt]));
   for (const r of rows) {
     if (out.has(r.task)) continue;
     const lastActiveAt = last.get(r.actor) ?? r.at;
     const active = now - Date.parse(lastActiveAt) < activeMinutes * 60_000;
-    out.set(r.task, { actor: r.actor, touchedAt: r.at, lastActiveAt, active });
+    out.set(r.task, { actor: r.actor, touchedAt: r.at, lastActiveAt, step: r.type, active });
   }
   return out;
 }

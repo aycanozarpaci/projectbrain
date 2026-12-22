@@ -11,6 +11,7 @@ import {
   type TaskView,
 } from '@projectbrain/shared';
 import type { DecisionRow, MemoryRow, RuleRow } from './memory-store.js';
+import { isRecord } from './util.js';
 
 export type TaskRow = typeof tables.tasks.$inferSelect;
 export type QuestionRow = typeof tables.questions.$inferSelect;
@@ -62,6 +63,16 @@ export function ruleView(r: RuleRow): RuleView {
   };
 }
 
+/**
+ * What a proposal keeps in `value` when its key still belongs to a stale entry: two live entries
+ * cannot share a key, so it gets the key itself only when a person approves it.
+ */
+export function replacementOf(r: MemoryRow): { key: string; replaces: string } | null {
+  if (r.provenance.startsWith('discovery:')) return null;
+  const v = parseJson(r.value);
+  return isRecord(v) && typeof v.key === 'string' && typeof v.replaces === 'string' ? { key: v.key, replaces: v.replaces } : null;
+}
+
 export function memoryView(exec: Executor, r: MemoryRow): MemoryView {
   const sources = exec
     .select({ path: tables.sourceFiles.path, sha256AtCapture: tables.memorySources.sha256AtCapture })
@@ -69,16 +80,18 @@ export function memoryView(exec: Executor, r: MemoryRow): MemoryView {
     .innerJoin(tables.sourceFiles, eq(tables.sourceFiles.id, tables.memorySources.sourceFileId))
     .where(eq(tables.memorySources.memoryId, r.id))
     .all();
+  const replacement = replacementOf(r);
   return {
     ref: formatRef('memory', r.id),
     kind: r.kind,
-    key: r.factKey,
+    key: r.factKey ?? replacement?.key ?? null,
     summary: r.summary,
-    value: parseJson(r.value),
+    value: replacement ? null : parseJson(r.value),
     status: r.lifecycleStatus,
     verification: r.verificationStatus,
     provenance: r.provenance,
     sources,
+    replaces: replacement?.replaces ?? null,
     supersededBy: refOrNull('memory', r.supersededById),
     version: r.version,
     createdAt: r.createdAt,

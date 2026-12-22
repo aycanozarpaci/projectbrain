@@ -3,13 +3,14 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { verifyJournal } from '@projectbrain/db';
 import type { ImportPackageInput } from '@projectbrain/shared';
-import { approve, reject, type HumanConfirmation } from '../src/trusted/index.js';
+import { editPhase, reject, type HumanConfirmation } from '../src/trusted/index.js';
+import { approve } from './approve.js';
 import { getImport, listImports, phaseItems, proposeImport, proposeImportFile, proposePhase, untrackedPhaseFiles } from '../src/imports.js';
 import { DECISIONS_BUDGET_SHARE, estimateTokens, getBriefContext, getContext, unlinkedPhaseTasks } from '../src/context-engine.js';
 import { addHandoff } from '../src/handoff.js';
 import { getApproval, listApprovals, listDecisions } from '../src/queries.js';
 import { listPhases } from '../src/phases.js';
-import { addTask, listTasks, getTaskDetail } from '../src/tasks.js';
+import { addTask, editTask, listTasks, getTaskDetail, moveTask } from '../src/tasks.js';
 import { addQuestion, listQuestions } from '../src/questions.js';
 import { getStatus, initProject } from '../src/project-service.js';
 import { runDoctor } from '../src/doctor.js';
@@ -313,3 +314,98 @@ describe('tasks made before the import', () => {
   });
 });
 
+
+describe('packages and the completion gates', () => {
+  let root: string;
+  let ctx: ProjectContext;
+  const apply = (input: Parameters<typeof proposePhase>[1]) => approve(ctx, approvalId(proposePhase(ctx, input, 'agent:codex').approval.ref), human);
+  const taskOf = (ref: string) => Number(ref.slice(2));
+  beforeEach(() => {
+    root = tempDir();
+    makeTsApp(root);
+    writeFiles(root, { 'docs/phases/F01.md': '# F01\n', 'docs/phases/F02.md': '# F02\n' });
+    ctx = initProject(root).ctx;
+    approve(ctx, approvalId(proposeImport(ctx, plan(), 'agent:claude').approval.ref), human);
+  });
+  afterEach(() => {
+    ctx.close();
+    removeDir(root);
+  });
+  const requireReview = () => {
+    const phase = listPhases(ctx).find((p) => p.key === 'F02')!;
+    editPhase(ctx, Number(phase.ref.slice(2)), { requiresReview: true }, phase.version, human);
+  };
+
+  it('keeps the status of a known task whose status is left out; a new one starts in the backlog', () => {
+    apply({ key: 'F01', state: 'done', tasks: [{ title: 'Rotate session ids' }, { title: 'New one' }] });
+    expect(listTasks(ctx).map((t) => [t.title, t.status])).toEqual([
+      ['Rotate session ids', 'done'],
+      ['Rate-limit logins', 'done'],
+      ['Measure the ERP query', 'backlog'],
+      ['New one', 'backlog'],
+    ]);
+  });
+
+  it('gives new tasks the review requirement of their phase and never completes them', () => {
+    requireReview();
+    const r = proposePhase(ctx, { key: 'F02', state: 'done', tasks: [{ title: 'Nightly job', status: 'done' }] }, 'agent:codex');
+    // The person sees the same outcome before approving.
+    expect(getImport(ctx, Number(r.target.slice(2))).phases[0]).toMatchObject({ done: 0, items: [{ title: 'Nightly job', from: null, to: 'in_progress', unmet: [expect.stringContaining('no acceptance criteria')] }] });
+    approve(ctx, approvalId(r.approval.ref), human);
+    const task = listTasks(ctx).find((t) => t.title === 'Nightly job')!;
+    expect(task).toMatchObject({ status: 'in_progress', requiresReview: true });
+    expect(() => moveTask(ctx, taskOf(task.ref), 'done', task.version, 'agent:codex')).toThrow(/requires a person's review/);
+  });
+
+  it('sends a task that requires review to the review queue instead of done', () => {
+    let task = listTasks(ctx).find((t) => t.title === 'Measure the ERP query')!;
+    task = editTask(ctx, taskOf(task.ref), { requiresReview: true }, task.version, 'agent:codex');
+    // Without criteria there is nothing to review against: it keeps its status.
+    apply({ key: 'F02', state: 'in_progress', tasks: [{ title: task.title, status: 'done' }] });
+    expect(getTaskDetail(ctx, taskOf(task.ref)).task.status).toBe('backlog');
+    expect(listApprovals(ctx)).toEqual([]);
+
+    editTask(ctx, taskOf(task.ref), { acceptanceCriteria: ['under 2 s'] }, task.version, 'agent:codex');
+    apply({ key: 'F02', state: 'in_progress', tasks: [{ title: task.title, status: 'done' }] });
+    expect(getTaskDetail(ctx, taskOf(task.ref)).task.status).toBe('in_review');
+    const [request] = listApprovals(ctx);
+    expect(request).toMatchObject({ targetType: 'task', target: task.ref, action: 'review', requestedBy: 'agent:codex' });
+    approve(ctx, approvalId(request!.ref), human);
+    expect(getTaskDetail(ctx, taskOf(task.ref)).task.status).toBe('done');
+    expect(runDoctor(ctx, { checkSources: false }).checks.filter((c) => c.level === 'error')).toEqual([]);
+  });
+
+  it('starts a new evidence round when a package reopens a done task', () => {
+    apply({ key: 'F01', state: 'in_progress', tasks: [{ title: 'Rotate session ids', status: 'in_progress' }] });
+    const detail = getTaskDetail(ctx, 1);
+    expect(detail.task).toMatchObject({ status: 'in_progress', evidenceRound: 2 });
+    expect(detail.evidence.map((e) => e.current)).toEqual([false]);
+  });
+
+  it('shows everything a package writes and what it replaces', () => {
+    const next = plan();
+    Object.assign(next.phases![0]!, { name: 'Renamed', state: 'on_hold', description: 'New description.', tasks: [{ key: 'x', title: 'Extra', description: 'Task text.', status: 'ready' }, { title: 'Rate-limit logins', status: 'ready' }] });
+    next.decisions = [{ key: 'F01/d1', title: 'Other title', decision: 'Other text' }, { key: 'F01/d2', title: 'Second', decision: 'Decision text.', context: 'Why.' }];
+    next.questions = [{ key: 'F02/q1', text: 'A different, harmless question', answer: 'Every account.' }, { key: 'F02/q2', text: 'New?', blocking: true }];
+    const v = getImport(ctx, Number(proposeImport(ctx, next, 'agent:codex').target.slice(2)));
+    expect(v.phases[0]).toMatchObject({
+      name: 'Renamed',
+      description: 'New description.',
+      source: 'docs/phases/F01.md',
+      previous: { name: 'Login hardening', state: 'done', description: 'Result: sessions rotate.' },
+      items: [
+        { task: null, title: 'Extra', description: 'Task text.', from: null, to: 'ready' },
+        { task: 'T-2', title: 'Rate-limit logins', from: 'done', to: 'ready' },
+      ],
+    });
+    // Records that exist are shown as recorded, because applying does not rewrite them.
+    expect(v.decisions).toEqual([
+      expect.objectContaining({ title: 'Sessions expire after 8 hours', decision: 'Idle sessions end after 8 hours.', existing: true }),
+      expect.objectContaining({ title: 'Second', decision: 'Decision text.', context: 'Why.', existing: false }),
+    ]);
+    expect(v.questions).toEqual([
+      expect.objectContaining({ text: 'Scan only compliance files, or every ERP account?', answer: 'Every account.', existing: true }),
+      expect.objectContaining({ text: 'New?', answer: null, blocking: true, existing: false }),
+    ]);
+  });
+});

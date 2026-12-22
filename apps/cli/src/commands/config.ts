@@ -1,12 +1,11 @@
 import type { Command } from 'commander';
-import { LANGUAGES, readSettings, SETTING_KEYS, settingsPath, THEMES, updateSetting, type SettingKey, type Settings } from '@projectbrain/core';
+import { COLORS, LANGUAGES, readSettings, SETTING_KEYS, SETTING_VALUES, settingsPath, THEMES, updateSetting, type SettingKey, type Settings } from '@projectbrain/core';
 import { PbError } from '@projectbrain/shared';
 import { emit } from '../common.js';
 import { tx } from '../i18n.js';
 import type { Io } from '../io.js';
 
-const ALLOWED: Record<SettingKey, readonly string[]> = { language: LANGUAGES, theme: THEMES };
-const defaults = (): Record<SettingKey, string> => ({ language: tx('en (or the browser language in the dashboard)'), theme: 'auto' });
+const defaults = (): Record<SettingKey, string> => ({ language: tx('en (or the browser language in the dashboard)'), theme: 'auto', color: COLORS[0] });
 
 function key(value: string): SettingKey {
   if ((SETTING_KEYS as readonly string[]).includes(value)) return value as SettingKey;
@@ -16,13 +15,13 @@ function key(value: string): SettingKey {
 function format(settings: Settings): string {
   const d = defaults();
   const lines = SETTING_KEYS.map(
-    (k) => `${k.padEnd(9)} ${settings[k] ?? `(${tx('not set: {default}', { default: d[k] })})`}    ${tx('one of: {list}', { list: ALLOWED[k].join(', ') })}`,
+    (k) => `${k.padEnd(9)} ${settings[k] ?? `(${tx('not set: {default}', { default: d[k] })})`}    ${tx('one of: {list}', { list: SETTING_VALUES[k].join(', ') })}`,
   );
   return `${lines.join('\n')}\n\n${tx('File: {file}', { file: settingsPath() })}\n`;
 }
 
 export function registerConfigCommands(program: Command, io: Io): void {
-  const config = program.command('config').description('personal settings on this machine: interface language and dashboard theme');
+  const config = program.command('config').description('personal settings on this machine: interface language, dashboard theme and color');
 
   config
     .command('get', { isDefault: true })
@@ -38,7 +37,7 @@ export function registerConfigCommands(program: Command, io: Io): void {
 
   config
     .command('set')
-    .description(`change a setting, e.g. "config set language tr" (languages: ${LANGUAGES.join(', ')}; themes: ${THEMES.join(', ')})`)
+    .description(`change a setting, e.g. "config set language tr" (languages: ${LANGUAGES.join(', ')}; themes: ${THEMES.join(', ')}; colors: ${COLORS.join(', ')})`)
     .argument('<key>', SETTING_KEYS.join(' | '))
     .argument('<value>', 'the new value')
     .option('--json', 'print machine-readable JSON')

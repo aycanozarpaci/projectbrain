@@ -21,6 +21,10 @@ export interface Io {
   language?: Language;
   /** Colours on the terminal the person reads (stderr); off when absent, as in tests. */
   color?: boolean;
+  /** Width of that terminal in cells, as it is now. */
+  readonly columns?: number;
+  /** Its height in lines. */
+  readonly rows?: number;
 }
 
 export function ttyPrompter(): Prompter {
@@ -46,5 +50,11 @@ export function processIo(): Io {
     openUrl: openInBrowser,
     language: readSettingsOrDefaults().language ?? 'en',
     color: colorFor(process.stderr) && colorFor(process.stdout),
+    get columns() {
+      return process.stderr.columns ?? process.stdout.columns ?? 80;
+    },
+    get rows() {
+      return process.stderr.rows ?? process.stdout.rows ?? 24;
+    },
   };
 }

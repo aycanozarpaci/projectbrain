@@ -12,6 +12,7 @@
 It is not a coding agent. It is the notebook your agents share, with you as the editor.
 
 ## Contents
+- [At a glance](#at-a-glance)
 - [Install](#install)
 - [Quick start](#quick-start)
 - [How it works](#how-it-works)
@@ -20,6 +21,31 @@ It is not a coding agent. It is the notebook your agents share, with you as the 
 - [Safety and privacy](#safety-and-privacy)
 - [Development](#development)
 - [License](#license)
+
+## At a glance
+
+| | |
+|---|---|
+| **Who** is it for? | People who build software with AI coding agents: alone or with several agents, on one repository or on many. You do not have to write code to use it; the dashboard shows and asks everything in plain words. |
+| **What** does it do? | It keeps a project's memory: rules, decisions with their reasons, tasks and phases with proof, questions and answers, facts about the code, and notes from one session to the next. |
+| **When** does it work? | When an agent starts a session, picks up or finishes a task, needs an answer from you or wants to change a rule. You look at it when something waits for you. |
+| **Where** does it live? | On your computer: one database file in each repository and a dashboard in your browser. No account, no cloud. |
+| **Why** use it? | Agents forget everything between sessions and know nothing of each other. Without a shared memory you explain the same things again, and nobody can say later who decided what, or why. |
+| **How** does it work? | Agents read and write through MCP. What they propose waits until you approve it, and every step goes into a journal. |
+
+What that means for you:
+
+| If you … | ProjectBrain … |
+|---|---|
+| **switch between Claude Code, Codex and Gemini CLI** | gives all of them the same rules, decisions and open work, so the next one goes on where the last one stopped |
+| **build alone, with agents doing most of the coding** | remembers what was decided and why, and shows in one sentence what happened since you last looked |
+| **do not write the code yourself** | asks you questions you can answer in the dashboard, and shows the evidence behind a task that is called done |
+| **care about quality** | does not let a task finish without evidence for each criterion, and can require your review |
+| **join or return to a project** | has the reasons next to the decisions, and marks facts whose source file has changed |
+| **run several repositories** | shows all of them in one dashboard and can share the decisions of one with another |
+| **already have a plan in documents** | takes over phases, tasks and decisions as one package that you approve |
+
+It is not the right tool for a team that needs a shared server: every person has their own memory on their own computer. It also does not write code or run agents for you.
 
 ## Install
 You need **Node.js 24 or later** on Windows, macOS or Linux (x64 or arm64). The SQLite driver ships prebuilt binaries for these platforms, so nothing is compiled during install.
@@ -62,22 +88,30 @@ projectbrain ui                                  # open the dashboard at http://
 
 - **Context.** `pb_get_context` returns, within a token budget (4,000 by default): the active mandatory rules and the task with its acceptance criteria, then blockers, handoff notes, decisions, advisory rules, linked projects, open questions, memory and a stack summary, as space allows. It says what it left out and which entries are stale. Proposals that wait for approval are never shown as context.
 - **Provenance and freshness.** Every entry records where it came from. When a source file changes, `projectbrain status` marks the entries that depend on it as stale ("needs re-checking", not "false").
-- **Approvals.** A proposal becomes an approval request (`A-1`, `A-2` …). Only a person decides it: in an interactive terminal, after typing the code the command shows, or in the dashboard when you started `projectbrain ui` from your own terminal. A rejected proposal stays rejected.
+- **Approvals.** A proposal becomes an approval request (`A-1`, `A-2` …). Only a person decides it: in an interactive terminal, after typing the code the command shows, or in the dashboard when you started `projectbrain ui` from your own terminal. An approval covers exactly what you were shown: if the request changes before you confirm, nothing is approved and you see it again. Lines that start with `│` hold text an agent wrote; everything else on the screen is from ProjectBrain. A rejected proposal stays rejected.
 - **Tasks.** A task moves through `backlog`, `ready`, `in_progress`, `blocked`, `in_review` and `done`. It can be finished only when every acceptance criterion has evidence, its dependencies are done and no blocking question is open. Tasks that require review reach `done` only through a person's approval.
 
 ## The dashboard
-`projectbrain ui` serves a dashboard for every project on this machine at `http://127.0.0.1:7999`. It is server-rendered HTML with no scripts, a strict Content-Security-Policy and nothing loaded from the internet, and it listens only on your own computer. Started from your terminal, it opens your browser already signed in, so you can approve and reject there; started any other way, or with `--read-only`, it only shows.
+`projectbrain ui` serves a dashboard for every project on this machine at `http://127.0.0.1:7999`. It is server-rendered HTML with no scripts, a strict Content-Security-Policy and nothing loaded from the internet, and it listens only on your own computer. Started from your terminal, it opens your browser already signed in, so you can approve, reject and answer questions there; started any other way, or with `--read-only`, it only shows.
 
 | | |
 |---|---|
 | ![Task board with lanes per status and the agent working on each card](docs/screenshots/board.png) | ![A task with its acceptance criteria, evidence and handoff notes](docs/screenshots/task.png) |
-| **Tasks.** One lane per status. Each card shows its phase, progress through its acceptance criteria and which agent is on it, with a live "Working now" marker. | **Task page.** Criteria with the evidence that covers them, the agent's handoff notes and whether the task is ready to finish. |
+| **Tasks.** One lane per status. Each card shows its phase, which acceptance criteria have evidence and which agent is on it, with a live "Working now" marker. | **Task page.** Criteria with the evidence that covers them, the agent's handoff notes and whether the task is ready to finish. |
 | ![Approvals waiting for a person, and the history of decided ones](docs/screenshots/review.png) | ![Token use: what ProjectBrain gave agents and the files it saved them from opening](docs/screenshots/token-use.png) |
-| **Approvals.** Decisions, rules, reviews and imported plans proposed by agents, waiting for you, with the history of what was decided. | **Token use.** What ProjectBrain put into agent sessions, and only the savings it can prove, file by file. |
+| **Approvals.** Decisions, rules, reviews and imported plans proposed by agents, waiting for you, with the history of what was decided. | **Token use.** What ProjectBrain put into agent sessions, and an estimate of the files it saved them from opening. |
+| ![Two questions from agents, each with a box to answer it](docs/screenshots/questions.png) | ![The overview in the dark theme](docs/screenshots/overview-dark.png) |
+| **Questions.** What an agent could not decide without you. Write the answer there; the page shows who has read it. | **Dark theme.** The same dashboard, following your system or your choice. |
 
-The dashboard comes in light and dark themes and in English and Turkish (`projectbrain config set theme dark`, `projectbrain config set language tr`). The **Live** button reloads the page every 10 seconds so you can watch agents work.
+The dashboard comes in light and dark themes, in seven colors and in English and Turkish. Choose them under Settings, or for every browser with `projectbrain config set theme dark`, `color petrol` or `language tr`.
 
-![The overview in the dark theme](docs/screenshots/overview-dark.png)
+**The brain** on the overview is drawn from the project's own records: one light is one decision, rule, task, memory entry or note, each kind in its own part, and what waits for you is the yellow stem. A new project starts dark and fills up as agents work.
+
+**Answering an agent.** Write your answer on the Questions page. An agent that waits for it (`pb_question` with `wait`) gets it at once; any other agent gets it with its next ProjectBrain call, and the page shows who has read it. ProjectBrain cannot wake an agent session that is idle.
+
+The **Live** button reloads the page every 10 seconds so you can watch agents work.
+
+![The dashboard in six more colors: emerald, forest, petrol, midnight blue, plum and graphite](docs/screenshots/colors.png)
 
 ## Command guide
 Every command works in the current repository; `-p <project>` runs it against another registered project from anywhere. Most commands accept `--json`. `--as <actor>` records who acted (default `cli:user`).
@@ -169,22 +203,23 @@ projectbrain projects add ../other-repo   # register an existing project (init d
 projectbrain projects forget other-repo   # remove the entry; the project's database is untouched
 projectbrain links add other-repo         # agents here also see other-repo's active decisions and rules
 ```
-Each repository keeps its own database. The registry, `~/.projectbrain/projects.json`, lists only uid, name and path; `PROJECTBRAIN_HOME` moves it elsewhere. Links are read-only: nothing is written to the linked project, and agents cannot add or remove links.
+Each repository keeps its own database. The registry, `~/.projectbrain/projects.json`, lists only uid, name and path; `PROJECTBRAIN_HOME` moves it elsewhere. A database that was not created on your computer (for example one that came with a clone or a template, or in a folder you moved) is not opened until you accept it: `projectbrain init` or `projectbrain projects add` shows its rules, decisions and other texts and asks for a typed code, once. A database that git tracks has to be taken out of git first (`git rm --cached ".projectbrain/brain.db*"`), because a pull could change it. Damaged files, or files with triggers, views or other additions, cannot be accepted. Links are read-only: nothing is written to the linked project, and agents cannot add or remove links.
 
-### Language
+### Language and look
 ```sh
 projectbrain config set language tr   # interface language for you: en | tr
 projectbrain config set theme dark    # dashboard theme: auto | light | dark
+projectbrain config set color petrol  # dashboard color: pine | emerald | forest | petrol | midnight | plum | graphite
 projectbrain language tr              # record language for this project: any code, such as tr, de, pt-BR
 ```
 The **interface language** is personal. The **record language** belongs to the project: agents are told to write their rules, decisions, questions, task titles and notes in it. `--json` output and the text agents receive stay in English so scripts and agents can rely on them.
 
 ### Token use
-Every context an agent gets and every session-start text is measured. The dashboard shows two numbers that are not netted against each other:
-- **Given:** everything ProjectBrain put into agent sessions. This is its cost.
-- **Saved:** only files the agent did not have to open because the context carried what the file is opened for, such as a package manifest whose frameworks and scripts were in it. Each file counts once and at most 32 KB, minus the lines that stood in for it, and every counted file is listed.
+The dashboard shows two numbers that are not netted against each other. Both are estimates: about 4 characters per token, not what your model provider counts.
+- **Given:** the text ProjectBrain put into agent sessions: each context, each session-start text and the answers of all other tools. This is its cost. The definitions of the MCP tools come on top, about 3,100 tokens in a session whose client loads them all; they are shown separately, not added.
+- **Estimated saving:** files the agent probably did not have to open, because the context carried what they are usually opened for, such as a package manifest whose frameworks and scripts were in it. Nobody can know whether the agent would have opened them, so this is not a measurement. A file counts once per agent session and again only after its content changed, at most 32 KB, minus the lines that stood in for it. Files whose facts are stale do not count.
 
-Memory, rules, decisions, tasks and notes are not counted as savings. Keeping them across sessions is ProjectBrain's main use, but what that saves cannot be counted without guessing. Both sides use about 4 characters per token.
+Memory, rules, decisions, tasks and notes are not counted as savings. Keeping them across sessions is ProjectBrain's main use, but what that saves cannot be counted without guessing. Numbers recorded with earlier, more generous rules stay in the database but are left out of the totals.
 
 ### Exit codes
 `0` success, `1` error, `2` not initialized, `3` refused (no interactive terminal or wrong code), `4` version conflict, `5` `doctor` found errors.
@@ -204,18 +239,21 @@ Discovery opens only files a detector asks for by name:
 
 It never:
 - runs project code, scripts or package managers;
-- opens `.env*`, keys and certificates (`*.pem`, `*.key`, `id_rsa*` …), `.npmrc`, `.yarnrc*`, `.pypirc`, `.netrc`, `.git-credentials`, `auth.json`, `credentials*`, anything with `secret` in its name, Terraform variables and state, or `.ssh/`, `.aws/`, `.gnupg/`;
-- reads `.git/config`, because remote URLs can hold tokens;
+- opens `.env*`, `.envrc`, keys and certificates (`*.pem`, `*.key`, `id_rsa*` …), `.npmrc`, `.yarnrc*`, `.pypirc`, `.netrc`, `.pgpass`, `.my.cnf`, `.s3cfg`, `.vault-token`, `.dockercfg`, `.git-credentials`, `auth.json`, `credentials*`, anything with `secret` in its name, Terraform variables and state, or `.ssh/`, `.aws/`, `.gnupg/`;
+- reads anything in `.git` but `HEAD`, because remote URLs in its config can hold tokens;
+- stores an address given where a version belongs: it is written down as `git`, `url` or `local`;
 - follows symbolic links, or enters `node_modules`, `vendor`, build output or anything your `.gitignore` excludes;
 - reads files over 512 KB or goes more than 4 directory levels deep (`--max-depth` changes the depth).
 
-`init` lists the files it skipped and why.
+`init` lists the files it skipped and why, including files and folders the system does not let it read; those never stop the scan.
 
 ### Where data lives
-`.projectbrain/brain.db` in the repository root, with its own `.gitignore` so it is never committed. Outside repositories, ProjectBrain writes only the project registry and your settings in `~/.projectbrain/`. `agents install` / `uninstall` write agent configuration only after you confirm the diff.
+`.projectbrain/brain.db` in the repository root, with its own `.gitignore` so it is never committed. Before a new version of ProjectBrain changes the database, it keeps one copy of it as `.projectbrain/brain.before-upgrade.db`; an older version refuses a database that a newer one has changed. Outside repositories, ProjectBrain writes only the project registry, your settings and the record of which databases are yours, all in `~/.projectbrain/`. `agents install` / `uninstall` write agent configuration only after you confirm the diff.
 
 ### Security model in short
-Agents usually have a shell, so no local tool can make approvals impossible to forge. ProjectBrain makes sure approvals never come from MCP tools and need an interactive terminal plus a typed code, and it **detects** naive tampering with the database through the hash-chained journal (`doctor`). Task evidence and agent identity are self-reported. Details: "Threat model" in [PROJECT_SPEC.md](PROJECT_SPEC.md).
+ProjectBrain keeps agents from approving their own proposals through MCP, and shows you what you approve: you approve with a typed code in a terminal, or in the dashboard you opened from one, and the approval holds only for the text you saw. Databases from somewhere else are not used until you accept them.
+
+It is not a security product for your computer. It does not protect against programs that can already write to your files or use your terminal, and it does not replace the permission settings of Claude Code, Codex or other agents. The hash-chained journal (`doctor`) helps to find accidental and naive edits, not a determined forger. Task evidence and agent identity are self-reported. Details: "Threat model" in [PROJECT_SPEC.md](PROJECT_SPEC.md).
 
 ## Development
 Requirements: Node.js 24+, pnpm 11 (`corepack enable` installs the version pinned in `package.json`).

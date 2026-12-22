@@ -1,7 +1,7 @@
 import ignore, { type Ignore } from 'ignore';
 import type { SkippedFile } from '@projectbrain/shared';
 import { decodeText } from '../util.js';
-import type { SourceReader } from './reader.js';
+import { isUnreadable, type SourceReader } from './reader.js';
 import { deniedReason } from './secrets.js';
 
 /** Directories that never contain project configuration worth reading. */
@@ -72,15 +72,30 @@ export function walk(reader: SourceReader, opts: WalkOptions): WalkResult {
       return r !== '' && s.ig.ignores(isDir ? `${r}/` : r);
     });
 
+  /** Runs `fn`; what the system does not let us read is reported and left out, so one folder never stops the scan. */
+  const reading = <T>(path: string, fn: () => T): T | undefined => {
+    try {
+      return fn();
+    } catch (err) {
+      if (!isUnreadable(err)) throw err;
+      skipped.push({ path: path === '' ? '.' : path, reason: 'unreadable' });
+      return undefined;
+    }
+  };
+
   const visit = (dir: string, depth: number, parentScopes: IgnoreScope[]): void => {
     let scopes = parentScopes;
     const gitignore = dir === '' ? '.gitignore' : `${dir}/.gitignore`;
-    const giStat = reader.stat(gitignore);
+    const giStat = reading(gitignore, () => reader.stat(gitignore));
+    if (giStat === undefined) return;
     if (giStat?.kind === 'file' && giStat.size <= opts.maxFileBytes) {
-      scopes = [...parentScopes, { base: dir, ig: ignore().add(decodeText(reader.read(gitignore))) }];
+      const rules = reading(gitignore, () => decodeText(reader.read(gitignore)));
+      // Not knowing what this folder wants ignored, nothing in it is opened.
+      if (rules === undefined) return;
+      scopes = [...parentScopes, { base: dir, ig: ignore().add(rules) }];
     }
 
-    const entries = reader.list(dir).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    const entries = (reading(dir, () => reader.list(dir)) ?? []).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     for (const entry of entries) {
       if (limitHit) return;
       visited += 1;
@@ -114,8 +129,8 @@ export function walk(reader: SourceReader, opts: WalkOptions): WalkResult {
         continue;
       }
       if (entry.kind === 'file' && opts.wanted(rel)) {
-        const st = reader.stat(rel);
-        if (st !== null) files.push({ path: rel, size: st.size });
+        const st = reading(rel, () => reader.stat(rel));
+        if (st) files.push({ path: rel, size: st.size });
       }
     }
   };

@@ -44,6 +44,12 @@ export function addHandoff(ctx: ProjectContext, input: unknown, actorInput: stri
   });
 }
 
+export function getHandoff(ctx: ProjectContext, id: number): HandoffView {
+  const row = ctx.db.select().from(tables.handoffNotes).where(eq(tables.handoffNotes.id, id)).get();
+  if (row === undefined || row.projectId !== ctx.projectId) throw new PbError('NOT_FOUND', msg('{ref} does not exist', { ref: formatRef('handoff', id) }));
+  return handoffView(row);
+}
+
 /** Newest first. `taskId: null` means project-level notes only; undefined means all notes. */
 export function listHandoffs(ctx: ProjectContext, opts: { taskId?: number | null; limit?: number } = {}): HandoffView[] {
   const h = tables.handoffNotes;

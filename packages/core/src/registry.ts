@@ -1,5 +1,5 @@
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
+import { homedir, hostname } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { PbError, msg } from '@projectbrain/shared';
 import { z } from 'zod';
@@ -19,6 +19,9 @@ export function projectbrainHome(env: NodeJS.ProcessEnv = process.env): string {
   const h = env.PROJECTBRAIN_HOME;
   return h !== undefined && h.trim() !== '' ? resolve(h) : join(homedir(), '.projectbrain');
 }
+
+/** The folder PROJECTBRAIN_HOME names, or undefined when the default is used. */
+export const customHome = (env: NodeJS.ProcessEnv = process.env): string | undefined => ((env.PROJECTBRAIN_HOME ?? '').trim() === '' ? undefined : projectbrainHome(env));
 
 export const registryPath = (home = projectbrainHome()): string => join(home, REGISTRY_FILE);
 
@@ -84,11 +87,48 @@ const sleep = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(
 /**
  * Runs a read-modify-write of the registry while holding `projects.json.lock`, so two commands
  * that register projects at the same time do not lose each other's entry. The lock is a file
- * created exclusively; one older than REGISTRY_LOCK_STALE_MS is treated as left by a crashed
- * process and removed.
+ * created exclusively; one whose process is gone, or older than REGISTRY_LOCK_STALE_MS, is treated
+ * as left by a crash and removed.
  */
 export function withRegistryLock<T>(home: string, fn: () => T, opts: { waitMs?: number; staleMs?: number } = {}): T {
   return withFileLock(registryPath(home), fn, opts);
+}
+
+/** Names a process on this computer; another system that shares the folder says something else. */
+const HOLDER = `${process.pid} ${hostname()} ${process.platform}`;
+
+/** Whether the process that made this lock is gone, or the lock is so old that it does not matter. */
+function isLeftBehind(lock: string, staleMs: number): boolean {
+  const age = Date.now() - statSync(lock).mtimeMs;
+  if (age > staleMs) return true;
+  const [pid, ...where] = readFileSync(lock, 'utf8').trim().split(' ');
+  // Its process writes the name right after making the file.
+  if (!pid) return age > 5_000;
+  // A process of another computer, or one an older version wrote down, may still be there.
+  if (!/^[1-9]\d*$/.test(pid) || where.join(' ') !== HOLDER.split(' ').slice(1).join(' ')) return false;
+  try {
+    process.kill(Number(pid), 0); // Only asks whether it exists.
+    return false;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'ESRCH';
+  }
+}
+
+/** Removes a lock left behind. One process at a time looks and deletes, so that nobody deletes a new lock. */
+function clearLeftBehind(lock: string, staleMs: number): void {
+  const guard = `${lock}.clear`;
+  try {
+    closeSync(openSync(guard, 'wx'));
+  } catch {
+    // Someone else is at it; if that one was killed too, the next attempt goes on.
+    if (Date.now() - (statSync(guard, { throwIfNoEntry: false })?.mtimeMs ?? Date.now()) > 5_000) rmSync(guard, { force: true });
+    return;
+  }
+  try {
+    if (isLeftBehind(lock, staleMs)) unlinkSync(lock);
+  } finally {
+    rmSync(guard, { force: true });
+  }
 }
 
 /** Holds `<file>.lock` (created exclusively) while `fn` runs; see withRegistryLock. */
@@ -106,10 +146,7 @@ export function withFileLock<T>(file: string, fn: () => T, opts: { waitMs?: numb
       if (code !== 'EEXIST' && code !== 'EPERM' && code !== 'EACCES' && code !== 'EBUSY') throw err;
       if (code === 'EEXIST') {
         try {
-          if (Date.now() - statSync(lock).mtimeMs > (opts.staleMs ?? REGISTRY_LOCK_STALE_MS)) {
-            unlinkSync(lock);
-            continue;
-          }
+          if (isLeftBehind(lock, opts.staleMs ?? REGISTRY_LOCK_STALE_MS)) clearLeftBehind(lock, opts.staleMs ?? REGISTRY_LOCK_STALE_MS);
         } catch {
           continue; // released meanwhile
         }
@@ -121,7 +158,7 @@ export function withFileLock<T>(file: string, fn: () => T, opts: { waitMs?: numb
     }
   }
   try {
-    writeSync(fd, `${process.pid}\n`);
+    writeSync(fd, `${HOLDER}\n`);
     return fn();
   } finally {
     closeSync(fd);
@@ -133,13 +170,16 @@ export function withFileLock<T>(file: string, fn: () => T, opts: { waitMs?: numb
   }
 }
 
-/** Replaces the file atomically. Windows refuses a rename while a reader has the file open, so it retries briefly. */
 function writeRegistry(projects: RegisteredProject[], home: string): void {
-  mkdirSync(home, { recursive: true });
-  const file = registryPath(home);
   const sorted = [...projects].sort((a, b) => a.name.localeCompare(b.name) || a.root.localeCompare(b.root));
+  replaceFile(registryPath(home), `${JSON.stringify({ format: 'projectbrain-registry', version: 1, projects: sorted }, null, 2)}\n`);
+}
+
+/** Replaces the file atomically. Windows refuses a rename while a reader has the file open, so it retries briefly. */
+export function replaceFile(file: string, content: string): void {
+  mkdirSync(dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.tmp`;
-  writeFileSync(tmp, `${JSON.stringify({ format: 'projectbrain-registry', version: 1, projects: sorted }, null, 2)}\n`);
+  writeFileSync(tmp, content);
   for (let attempt = 0; ; attempt++) {
     try {
       renameSync(tmp, file);

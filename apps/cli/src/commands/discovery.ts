@@ -5,6 +5,7 @@ import { emit, intOption, resolveFrom } from '../common.js';
 import { formatInit, formatStatus } from '../format.js';
 import { translateText, tx } from '../i18n.js';
 import type { Io } from '../io.js';
+import { askAboutForeignProject } from './shared-options.js';
 
 /**
  * Adds the project to the local registry; a broken registry is a warning, never a failure.
@@ -26,7 +27,8 @@ export function registerDiscoveryCommands(program: Command, io: Io): void {
     .argument('[dir]', 'repository root', '.')
     .option('--json', 'print machine-readable JSON')
     .option('--max-depth <n>', 'directory depth searched below the root', intOption(0, 12), 4)
-    .action((dir: string, opts: { json?: boolean; maxDepth: number }) => {
+    .action(async (dir: string, opts: { json?: boolean; maxDepth: number }) => {
+      await askAboutForeignProject(io, resolveFrom(io, dir));
       const { ctx, result } = initProject(resolveFrom(io, dir), { maxDepth: opts.maxDepth });
       try {
         emit(io, opts.json, result, formatInit);

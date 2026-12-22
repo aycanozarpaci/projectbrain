@@ -11,6 +11,7 @@ import {
   readClaudeConfig,
   CODEX_CONFIG,
   codexServerBlock,
+  customHome,
   hookCommand,
   instructionSection,
   INSTRUCTION_FILES,
@@ -139,7 +140,7 @@ function registrationText(ctx: ProjectContext, agents: AgentName[], installed = 
   return [
     '',
     tx('Register the MCP server for project "{name}" (only for this repository, so agents in other projects do not see it):', { name: ctx.projectName }),
-    ...shown.flatMap((a) => ['', ...mcpRegistration(a, CLI_BIN, ctx.root)]),
+    ...shown.flatMap((a) => ['', ...mcpRegistration(a, CLI_BIN, ctx.root, customHome())]),
     ...(shown.includes('claude') ? ['', tx('Then check with "projectbrain agents doctor": Claude Code keeps the server per exact path, and an editor may open this folder with another drive-letter case.')] : []),
     '',
   ].join('\n');
@@ -155,7 +156,7 @@ function readJson(file: string): { ok: true; json: unknown } | { ok: false; mess
 
 /** How to register from one exact spelling of the path. PowerShell may change the drive-letter case, cmd keeps it. */
 function registerFromText(path: string, replace = false): string[] {
-  const command = mcpRegistration('claude', CLI_BIN, path)[1] ?? '';
+  const command = mcpRegistration('claude', CLI_BIN, path, customHome())[1] ?? '';
   const commands = replace ? ['claude mcp remove --scope local projectbrain', command] : [command];
   return process.platform === 'win32'
     ? [tx('Fix: in Command Prompt (cmd), which keeps the case you type:'), `  cd /d ${path.replace(/\//g, '\\')}`, ...commands.map((c) => `  ${c}`)]
@@ -234,7 +235,7 @@ export function registerAgentCommands(program: Command, io: Io): void {
           : [];
         if (chosen.includes('codex')) {
           const before = read(ctx.root, CODEX_CONFIG);
-          changes.push({ path: CODEX_CONFIG, before, after: upsertCodexConfig(before, codexServerBlock(CLI_BIN, ctx.root)) });
+          changes.push({ path: CODEX_CONFIG, before, after: upsertCodexConfig(before, codexServerBlock(CLI_BIN, ctx.root, customHome())) });
         }
         if (opts.hook) {
           const { text, json } = readSettings(ctx.root);

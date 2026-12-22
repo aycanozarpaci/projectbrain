@@ -1,7 +1,7 @@
 import { relative, resolve } from 'node:path';
 import type { Command } from 'commander';
 import { getImport, listImports, proposeImportFile } from '@projectbrain/core';
-import { emit } from '../common.js';
+import { emit, windowWidth } from '../common.js';
 import { formatImport, formatImportProposal, formatImports } from '../format-entities.js';
 import type { Io } from '../io.js';
 import { refId, withCommon, withProject, type CommonOptions } from './shared-options.js';
@@ -15,10 +15,10 @@ export function registerImportCommands(program: Command, io: Io): void {
     .command('imports')
     .description("packages of phases, tasks, decisions and questions read from a project's own plan files (approval required)");
   withCommon(imports.command('list', { isDefault: true }).description('list import packages'), { actor: false }).action((opts: CommonOptions) =>
-    withProject(io, (ctx) => emit(io, opts.json, listImports(ctx), formatImports)),
+    withProject(io, (ctx) => emit(io, opts.json, listImports(ctx), (l) => formatImports(l, windowWidth(io)))),
   );
   withCommon(imports.command('show').description('show what a package contains').argument('<import>', 'e.g. I-1'), { actor: false }).action((ref: string, opts: CommonOptions) =>
-    withProject(io, (ctx) => emit(io, opts.json, getImport(ctx, refId(ref, 'import')), formatImport)),
+    withProject(io, (ctx) => emit(io, opts.json, getImport(ctx, refId(ref, 'import')), (i) => formatImport(i, windowWidth(io)))),
   );
   withCommon(
     imports

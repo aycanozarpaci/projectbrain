@@ -6,14 +6,16 @@ import {
   canonicalJson,
   formatRef,
   ImportPackageInput,
+  ImportView,
   msg,
   parseInput,
+  parseRef,
   PbError,
   PhaseReportInput,
   type ImportPackage,
   type PhaseState,
   type ImportProposalResult,
-  type ImportView,
+  type TaskStatus,
 } from '@projectbrain/shared';
 import type { ProjectContext } from './context.js';
 import { deniedReason } from './discovery/secrets.js';
@@ -21,7 +23,8 @@ import { DEFAULT_DISCOVERY_OPTIONS } from './discovery/run.js';
 import { requestApproval } from './proposals.js';
 import { rec, recordLanguageOf, renderRecord, type RecordText } from './record-language.js';
 import { decodeText, nowIso, sha256, toPosix } from './util.js';
-import { approvalView } from './views.js';
+import { blockersFrom, gateData, gateFrom } from './tasks.js';
+import { approvalView, type TaskRow } from './views.js';
 
 /**
  * Importing an existing project's plan (v1.0). An agent reads the project's own files (phase
@@ -39,6 +42,8 @@ export type ImportItemKind = 'phase' | 'task' | 'decision' | 'question';
 export interface StoredImport {
   package: ImportPackage;
   sources: Record<string, string>;
+  /** What applying the package did, item by item; absent before, and in packages applied by older versions. */
+  applied?: ImportView;
 }
 
 export type ImportRow = typeof tables.imports.$inferSelect;
@@ -46,6 +51,92 @@ export type ImportRow = typeof tables.imports.$inferSelect;
 /** Identity of a task inside an imported phase; stable while its key (or title) stays the same. */
 export function importTaskKey(phaseKey: string, task: { key?: string | undefined; title: string }): string {
   return `${phaseKey}#${sha256(task.key ?? task.title).slice(0, 16)}`;
+}
+
+export interface TaskOutcome {
+  status: TaskStatus;
+  /** Reported done, but it cannot be yet: what is missing. */
+  unmet: string[];
+  /** For an existing task that finishes: its acceptance criteria, and whether each has evidence of its own. */
+  criteria: Array<{ text: string; met: boolean; evidence: string[] }>;
+}
+
+/** What a package says about one task, next to the record an earlier import wrote for it. */
+export interface ReportedTask {
+  key: string;
+  prev: TaskRow | undefined;
+  phaseRequiresReview: boolean;
+  reported: TaskStatus | undefined;
+}
+
+/**
+ * The status every task of a package has once the package is applied, by import key. The preview
+ * and core/trusted both use this, and it looks at the package as a whole before anything is
+ * written, so the order of the tasks does not matter and a person approves exactly what happens.
+ *
+ * A task reported done keeps its status while something stands in its way: a dependency that is
+ * not done after the package either, or a blocking question that is open now. A task that requires
+ * review is never completed here: it goes to the review queue once its completion gate is met.
+ */
+export function taskOutcomes(tx: Executor, projectId: number, tasks: readonly ReportedTask[]): Map<string, TaskOutcome> {
+  const outcomes = new Map<string, TaskOutcome>();
+  const finishing: Array<{ key: string; prev: TaskRow }> = [];
+  /** The status after the package of tasks that already exist; others keep theirs. */
+  const after = new Map<number, TaskStatus>();
+  for (const { key, prev, phaseRequiresReview, reported } of tasks) {
+    let outcome: Omit<TaskOutcome, 'criteria'>;
+    // A task someone is reviewing is left to the review.
+    if (prev?.status === 'in_review') outcome = { status: 'in_review', unmet: [] };
+    else if (reported === undefined) outcome = { status: prev?.status ?? 'backlog', unmet: [] };
+    else if (reported !== 'done' || prev?.status === 'done') outcome = { status: reported, unmet: [] };
+    else if (prev === undefined) {
+      // A new task has no dependencies or questions, but no acceptance criteria to review it against either.
+      outcome = phaseRequiresReview ? { status: 'in_progress', unmet: [msg('no acceptance criteria: agree on them and add them before finishing')] } : { status: 'done', unmet: [] };
+    } else {
+      outcome = { status: prev.requiresReview ? 'in_review' : 'done', unmet: [] };
+      finishing.push({ key, prev });
+    }
+    outcomes.set(key, { ...outcome, criteria: [] });
+    if (prev !== undefined) after.set(prev.id, outcome.status);
+  }
+  const data = gateData(tx, projectId, finishing.map((f) => f.prev.id));
+  const blocked = (prev: TaskRow): string[] => {
+    const dependencies = (data.dependencies.get(prev.id) ?? []).map((d) => ({ ...d, status: after.get(d.id) ?? d.status }));
+    const questions = data.questions.get(prev.id) ?? [];
+    if (!prev.requiresReview) return blockersFrom(dependencies, questions);
+    // Applying records "done according to the plan" as evidence, for the person who reviews the task.
+    const planEvidence = { id: 0, projectId, taskId: prev.id, round: prev.evidenceRound, kind: 'files' as const, summary: '', details: null, criteria: null, createdBy: '', createdAt: prev.updatedAt };
+    return gateFrom(prev, [...(data.evidence.get(prev.id) ?? []), planEvidence], dependencies, questions).unmet;
+  };
+  // Starts from "all of them finish", takes back what is blocked, and then whatever waits for a task
+  // taken back: each task and each dependency is looked at once, however long the chain. Tasks only
+  // ever leave the finished set, so the result is the same whatever the order.
+  const waiting = new Map<number, TaskRow[]>();
+  for (const { prev } of finishing) {
+    for (const d of data.dependencies.get(prev.id) ?? []) {
+      const list = waiting.get(d.id);
+      if (list === undefined) waiting.set(d.id, [prev]);
+      else list.push(prev);
+    }
+  }
+  const takenBack = new Set<number>();
+  const queue = finishing.filter(({ prev }) => blocked(prev).length > 0).map((f) => f.prev);
+  for (let row = queue.pop(); row !== undefined; row = queue.pop()) {
+    if (takenBack.has(row.id)) continue;
+    takenBack.add(row.id);
+    after.set(row.id, row.status);
+    for (const dependent of waiting.get(row.id) ?? []) queue.push(dependent);
+  }
+  // Say what is missing as it is after the package, not as it was half-way.
+  for (const { key, prev } of finishing) {
+    if (takenBack.has(prev.id)) outcomes.set(key, { status: prev.status, unmet: blocked(prev), criteria: [] });
+    else {
+      const given = data.evidence.get(prev.id) ?? [];
+      const summaries = new Map(given.map((e) => [formatRef('evidence', e.id), `${formatRef('evidence', e.id)} [${e.kind}]: ${e.summary}`]));
+      outcomes.get(key)!.criteria = gateFrom(prev, given, [], []).criteria.map((c) => ({ text: c.text, met: c.evidence.length > 0, evidence: c.evidence.map((ref) => summaries.get(ref) ?? ref) }));
+    }
+  }
+  return outcomes;
 }
 
 function sourcesOf(pkg: ImportPackage): string[] {
@@ -89,22 +180,22 @@ function countsOf(pkg: ImportPackage): Counts {
   };
 }
 
-/** Keys an earlier applied import already wrote, by kind. */
-function knownKeys(tx: Executor, projectId: number, kind: ImportItemKind, keys: string[]): Set<string> {
-  const found = new Set<string>();
+/** Keys an earlier applied import already wrote, by kind, with the record each one became. */
+function knownKeys(tx: Executor, projectId: number, kind: ImportItemKind, keys: string[]): Map<string, number> {
+  const found = new Map<string, number>();
   const ii = tables.importItems;
   for (let i = 0; i < keys.length; i += 500) {
     const chunk = keys.slice(i, i + 500);
-    for (const r of tx.select({ key: ii.itemKey }).from(ii).where(and(eq(ii.projectId, projectId), eq(ii.kind, kind), inArray(ii.itemKey, chunk))).all()) found.add(r.key);
+    for (const r of tx.select({ key: ii.itemKey, id: ii.targetId }).from(ii).where(and(eq(ii.projectId, projectId), eq(ii.kind, kind), inArray(ii.itemKey, chunk))).all()) found.set(r.key, r.id);
   }
   return found;
 }
 
 interface Known {
-  phases: Set<string>;
-  tasks: Set<string>;
-  decisions: Set<string>;
-  questions: Set<string>;
+  phases: Map<string, number>;
+  tasks: Map<string, number>;
+  decisions: Map<string, number>;
+  questions: Map<string, number>;
 }
 
 function known(tx: Executor, projectId: number, pkg: ImportPackage): Known {
@@ -192,38 +283,149 @@ export function getImportRow(tx: Executor, projectId: number, id: number): Impor
 
 /** The stored package of an import row, validated again before anyone relies on it. */
 export function storedImport(row: ImportRow): StoredImport {
-  const raw = JSON.parse(row.payload) as { package?: unknown; sources?: unknown };
+  const raw = JSON.parse(row.payload) as { package?: unknown; sources?: unknown; applied?: unknown };
   const pkg = parseInput(ImportPackageInput, raw.package);
   const sources: Record<string, string> = {};
   if (raw.sources !== null && typeof raw.sources === 'object') {
     for (const [k, v] of Object.entries(raw.sources as Record<string, unknown>)) if (typeof v === 'string') sources[k] = v;
   }
-  return { package: pkg, sources };
+  const applied = ImportView.safeParse(raw.applied);
+  return applied.success ? { package: pkg, sources, applied: applied.data } : { package: pkg, sources };
 }
 
-function importView(tx: Executor, projectId: number, row: ImportRow): ImportView {
-  const { package: pkg, sources } = storedImport(row);
+/** The records earlier imports wrote for these keys, by key. */
+export function currentRows<T extends { id: number }>(targets: Map<string, number>, load: (ids: number[]) => T[]): Map<string, T> {
+  const ids = [...new Set(targets.values())];
+  const byId = new Map<number, T>();
+  for (let i = 0; i < ids.length; i += 500) for (const r of load(ids.slice(i, i + 500))) byId.set(r.id, r);
+  const out = new Map<string, T>();
+  for (const [key, id] of targets) {
+    const r = byId.get(id);
+    if (r !== undefined) out.set(key, r);
+  }
+  return out;
+}
+
+/** Today's status of these tasks, by ref. */
+export function statusesOf(tx: Executor, projectId: number, refs: string[]): Map<string, TaskStatus> {
+  const t = tables.tasks;
+  const out = new Map<string, TaskStatus>();
+  const ids = refs.map((ref) => parseRef(ref, 'task').id);
+  for (let i = 0; i < ids.length; i += 500) {
+    const rows = tx.select({ id: t.id, status: t.status }).from(t).where(and(eq(t.projectId, projectId), inArray(t.id, ids.slice(i, i + 500)))).all();
+    for (const r of rows) out.set(formatRef('task', r.id), r.status);
+  }
+  return out;
+}
+
+/** An applied package: what applying it really did, and which of its tasks moved on since. */
+function appliedView(tx: Executor, projectId: number, row: ImportRow, result: ImportView): ImportView {
+  const today = statusesOf(tx, projectId, result.phases.flatMap((ph) => ph.items.flatMap((x) => (x.task === null ? [] : [x.task]))));
+  return {
+    ...result,
+    status: row.status,
+    appliedAt: row.appliedAt,
+    phases: result.phases.map((ph) => ({
+      ...ph,
+      items: ph.items.map((x) => {
+        const now = x.task === null ? undefined : today.get(x.task);
+        return { ...x, now: now === undefined || now === x.to ? null : now };
+      }),
+    })),
+  };
+}
+
+/** Everything the package would write, next to what it would replace: what a person approves. */
+export function importView(tx: Executor, projectId: number, row: ImportRow): ImportView {
+  const { package: pkg, sources, applied: result } = storedImport(row);
+  if (row.status === 'applied' && result !== undefined) return appliedView(tx, projectId, row, result);
   const k = known(tx, projectId, pkg);
-  // Once applied, every key is known because this import wrote it; "existing" then means nothing.
+  // Applied by a version that did not keep the result: every key is known because this import wrote
+  // it, so "existing" means nothing, and the tasks are shown as they are today.
   const applied = row.status === 'applied';
+  const { phases: p, tasks: t, decisions: d, questions: q } = tables;
+  const none = new Map<string, number>();
+  const phaseRows = currentRows(applied ? none : k.phases, (ids) => tx.select().from(p).where(and(eq(p.projectId, projectId), inArray(p.id, ids))).all());
+  const taskRows = currentRows(k.tasks, (ids) => tx.select().from(t).where(and(eq(t.projectId, projectId), inArray(t.id, ids))).all());
+  const decisionRows = currentRows(applied ? none : k.decisions, (ids) => tx.select().from(d).where(and(eq(d.projectId, projectId), inArray(d.id, ids))).all());
+  const questionRows = currentRows(applied ? none : k.questions, (ids) => tx.select().from(q).where(and(eq(q.projectId, projectId), inArray(q.id, ids))).all());
+  const outcomes = taskOutcomes(
+    tx,
+    projectId,
+    applied
+      ? []
+      : pkg.phases.flatMap((ph) =>
+          ph.tasks.map((task) => {
+            const key = importTaskKey(ph.key, task);
+            return { key, prev: taskRows.get(key), phaseRequiresReview: phaseRows.get(ph.key)?.requiresReview ?? false, reported: task.status };
+          }),
+        ),
+  );
   return {
     ref: formatRef('import', row.id),
     title: row.title,
     status: row.status,
     counts: countsOf(pkg),
-    existing: applied ? { phases: 0, tasks: 0, decisions: 0, questions: 0 } : existingCounts(k),
+    existing: applied ? { phases: 0, tasks: 0, decisions: 0, questions: 0 } : { ...existingCounts(k), phases: phaseRows.size },
     sources: Object.keys(sources).sort(),
-    phases: pkg.phases.map((p) => ({
-      key: p.key,
-      name: p.name,
-      state: p.state,
-      stateNote: p.stateNote ?? null,
-      tasks: p.tasks.length,
-      done: p.tasks.filter((t) => t.status === 'done').length,
-      existing: !applied && k.phases.has(p.key),
-    })),
-    decisions: pkg.decisions.map((d) => ({ key: d.key, title: d.title, phase: d.phase ?? null })),
-    questions: pkg.questions.map((q) => ({ key: q.key, text: q.text, answered: q.answer !== undefined, phase: q.phase ?? null })),
+    phases: pkg.phases.map((ph) => {
+      const prev = phaseRows.get(ph.key);
+      const items = ph.tasks.map((task) => {
+        const key = importTaskKey(ph.key, task);
+        const current = taskRows.get(key);
+        const outcome = outcomes.get(key) ?? { status: current?.status ?? task.status ?? ('backlog' as const), unmet: [], criteria: [] };
+        return {
+          task: current === undefined ? null : formatRef('task', current.id),
+          title: current?.title ?? task.title,
+          description: current === undefined || applied ? (task.description ?? null) : null,
+          from: applied ? null : (current?.status ?? null),
+          to: outcome.status,
+          now: null,
+          unmet: outcome.unmet,
+          criteria: outcome.criteria,
+        };
+      });
+      return {
+        key: ph.key,
+        name: ph.name,
+        state: ph.state,
+        stateNote: ph.stateNote ?? null,
+        description: ph.description ?? null,
+        source: ph.source ?? null,
+        tasks: items.length,
+        done: items.filter((x) => x.to === 'done').length,
+        // A phase a person removed is added again, although its key is known.
+        existing: prev !== undefined,
+        previous: prev === undefined ? null : { name: prev.name, state: prev.state, stateNote: prev.stateNote, description: prev.description },
+        items,
+      };
+    }),
+    decisions: pkg.decisions.map((dec) => {
+      const current = decisionRows.get(dec.key);
+      return {
+        key: dec.key,
+        title: current?.title ?? dec.title,
+        decision: current?.decision ?? dec.decision,
+        context: current === undefined ? (dec.context ?? null) : current.context,
+        phase: dec.phase ?? null,
+        source: dec.source ?? null,
+        existing: current !== undefined,
+      };
+    }),
+    questions: pkg.questions.map((question) => {
+      const current = questionRows.get(question.key);
+      const answer = current === undefined || current.status === 'open' ? (question.answer ?? null) : current.answer;
+      return {
+        key: question.key,
+        text: current?.text ?? question.text,
+        answered: answer !== null,
+        answer,
+        blocking: current?.blocking ?? question.blocking,
+        phase: question.phase ?? null,
+        source: question.source ?? null,
+        existing: current !== undefined,
+      };
+    }),
     proposedBy: row.proposedBy,
     createdAt: row.createdAt,
     appliedAt: row.appliedAt,

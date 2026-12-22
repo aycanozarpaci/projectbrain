@@ -1,14 +1,17 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { ListRootsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import { getStatus, initProject, openProject, setRecordLanguage, tokenSavings } from '@projectbrain/core';
-import { approve } from '@projectbrain/core/trusted';
+import { answerQuestion, approvalDigest, estimateTokens, getApproval, getQuestion, getTask, type ProjectContext, getStatus, initProject, openProject, setRecordLanguage, TOOL_DEFINITION_TOKENS, tokenSavings } from '@projectbrain/core';
+import { approve as approveShown, type HumanConfirmation } from '@projectbrain/core/trusted';
 import { makeTsApp, removeDir, tempDir } from '../../core/test/helpers.js';
 import { createServer, OUTDATED_NOTE } from '../src/server.js';
+
+/** A person who reads the request as it is now and approves it at once. */
+const approve = (ctx: ProjectContext, id: number, human: HumanConfirmation) => approveShown(ctx, id, human, approvalDigest(getApproval(ctx, id)));
 
 interface Session {
   client: Client;
@@ -231,6 +234,78 @@ describe('MCP server', () => {
     }
   });
 
+  it('adds what every other answer costs to the total, apart from the contexts', async () => {
+    const s = await open('claude-code');
+    let given = 0;
+    for (const [name, args] of [['pb_get_status', {}], ['pb_task', { action: 'create', title: 'A' }]] as const) {
+      given += (await call(s, name, args)).content.reduce((n, c) => n + estimateTokens(c.text ?? ''), 0);
+    }
+    const ctx = openProject(root);
+    try {
+      expect(tokenSavings(ctx)).toMatchObject({ deliveries: 0, deliveredTokens: given, answerTokens: given, savedTokens: 0, recent: [] });
+    } finally {
+      ctx.close();
+    }
+  });
+
+  it('counts a file once per session, and again only when its content changed', async () => {
+    const manifest = (next: string) => writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'ts-app', description: 'd'.repeat(20_000), scripts: { dev: 'next dev' }, dependencies: { next } }));
+    const saved = async (s: Session) => (await ok<{ savings: { savedTokens: number } }>(s, 'pb_get_context')).savings.savedTokens;
+    manifest('16.0.0');
+    initProject(root).ctx.close();
+    const s = await open('claude-code');
+    expect(await saved(s)).toBeGreaterThan(4_000);
+    expect(await saved(s)).toBe(0);
+    // Changed and not captured again: the entry is stale, so the agent has to open the file.
+    manifest('16.0.1');
+    expect(await saved(s)).toBe(0);
+    initProject(root).ctx.close();
+    expect(await saved(s)).toBeGreaterThan(4_000);
+    expect(await saved(s)).toBe(0);
+    expect(await saved(await open('codex'))).toBeGreaterThan(4_000);
+  });
+
+  it('knows about how much its tool definitions add to a session', async () => {
+    const { tools } = await (await open('claude-code')).client.listTools();
+    const measured = estimateTokens(JSON.stringify(tools));
+    expect(Math.abs(TOOL_DEFINITION_TOKENS - measured) / measured).toBeLessThan(0.1);
+  });
+
+  it('changes a task completely or not at all', async () => {
+    const s = await open('claude-code');
+    type Task = { ref: string; version: number; title: string; status: string };
+    const task = await ok<Task>(s, 'pb_task', { action: 'create', title: 'Old', ready: true });
+    const refused = await call(s, 'pb_task', { action: 'update', task_id: task.ref, expected_version: task.version, title: 'New', status: 'done' });
+    expect(refused.isError).toBe(true);
+    const tooLong = await call(s, 'pb_task', { action: 'start', task_id: task.ref, expected_version: task.version, note: 'x'.repeat(50_000) });
+    expect(errorOf(tooLong).code).toBe('VALIDATION');
+    const ctx = openProject(root);
+    try {
+      expect(getTask(ctx, 1)).toMatchObject({ title: 'Old', status: 'ready', version: task.version });
+      expect(getStatus(ctx).journal.ok).toBe(true);
+    } finally {
+      ctx.close();
+    }
+    const done = await ok<{ task: Task; handoff: { text: string } }>(s, 'pb_task', { action: 'start', task_id: task.ref, expected_version: task.version, note: 'Started' });
+    expect(done).toMatchObject({ task: { status: 'in_progress' }, handoff: { text: 'Started' } });
+  });
+
+  it('leaves the answer of a person alone, and asks for the version before it changes its own', async () => {
+    const s = await open('claude-code');
+    for (const text of ['Which bank?', 'Which currency?']) await ok(s, 'pb_question', { action: 'open', text });
+    const ctx = openProject(root);
+    answerQuestion(ctx, 1, { answer: 'Bank A' }, getQuestion(ctx, 1).version, 'ui:user');
+    ctx.close();
+    const answer = (id: string, text: string, version?: number) => call(s, 'pb_question', { action: 'answer', question_id: id, answer: text, ...(version === undefined ? {} : { expected_version: version }) });
+    expect(errorOf(await answer('Q-1', 'Bank B', 2)).code).toBe('INVALID_STATE');
+    expect(errorOf(await answer('Q-1', 'Bank B')).code).toBe('INVALID_STATE');
+    const own = await answer('Q-2', 'EUR');
+    expect(own.isError).toBeFalsy();
+    expect(errorOf(await answer('Q-2', 'USD')).code).toBe('VALIDATION');
+    const version = (own.structuredContent as { version: number }).version;
+    expect((await answer('Q-2', 'USD', version)).structuredContent).toMatchObject({ answer: 'USD' });
+  });
+
   it('returns errors as tool results instead of failing the session', async () => {
     const s = await open('claude-code');
     const missing = await call(s, 'pb_task', { action: 'start' });
@@ -432,6 +507,29 @@ describe('project guard', () => {
       await ok(s, 'pb_get_status');
     } finally {
       await s.close();
+    }
+  });
+});
+
+describe('a database that came with the repository', () => {
+  it('gives agents nothing from it', async () => {
+    const root = tempDir();
+    const previousHome = process.env.PROJECTBRAIN_HOME;
+    try {
+      makeTsApp(root);
+      process.env.PROJECTBRAIN_HOME = join(root, 'their-home');
+      initProject(root).ctx.close();
+      process.env.PROJECTBRAIN_HOME = join(root, 'my-home');
+      const s = await connect(root, 'codex');
+      try {
+        expect(s.client.getInstructions()).toContain('was not created on this computer');
+        for (const tool of ['pb_get_context', 'pb_get_status']) expect(errorOf(await call(s, tool)).code).toBe('FOREIGN_DATABASE');
+      } finally {
+        await s.close();
+      }
+    } finally {
+      process.env.PROJECTBRAIN_HOME = previousHome;
+      removeDir(root);
     }
   });
 });

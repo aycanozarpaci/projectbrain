@@ -28,7 +28,7 @@ export function registerUiCommand(program: Command, io: Io, waitForStop: () => P
       if (interactive && !opts.readOnly) {
         approvals = {
           signInToken: newSignInToken(),
-          approve: (ctx, id, code) => approve(ctx, id, { channel: 'ui-session', code, actor: UI_ACTOR }),
+          approve: (ctx, id, code, shown) => approve(ctx, id, { channel: 'ui-session', code, actor: UI_ACTOR }, shown),
           reject: (ctx, id, reason, code) => reject(ctx, id, reason, { channel: 'ui-session', code, actor: UI_ACTOR }),
         };
       }

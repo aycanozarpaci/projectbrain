@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ApprovalView, DecisionView, ErrorOutput, ProposalResult, StatusResult, TaskView } from '@projectbrain/shared';
-import { makeTsApp, removeDir, tempDir } from '../../../packages/core/test/helpers.js';
+import { makeTsApp, removeDir, tempDir, writeFiles } from '../../../packages/core/test/helpers.js';
 import { run, scriptedPrompter, spawnCli } from './helpers.js';
 
 /** Answers a confirmation prompt by typing back the displayed code, like a person would. */
@@ -31,6 +31,29 @@ describe('human review through the CLI', () => {
     expect(prompter.questions[0]).toMatch(/^Type [A-Z0-9]{6} to approve A-1: $/);
     const d = DecisionView.parse(JSON.parse((await run(root, ['decisions', 'show', 'D-1', '--json'])).stdout));
     expect(d).toMatchObject({ status: 'active', verification: 'user_approved' });
+  });
+
+  it('shows everything a package writes before the code is typed, and says when it does not fit', async () => {
+    const propose = async (n: number) => {
+      writeFiles(root, {
+        'plan.json': JSON.stringify({
+          title: 'plan',
+          phases: [{ key: 'F1', name: 'One', state: 'planned', description: 'PHASE-TEXT', tasks: [{ title: 'TASK-TITLE', description: 'TASK-TEXT' }] }],
+          decisions: Array.from({ length: n }, (_, i) => ({ key: `d${i}`, title: `Decision ${i}`, decision: `BODY-${i}.` })),
+          questions: [{ key: 'q1', text: 'Which one?', answer: 'ANSWER-TEXT' }],
+        }),
+      });
+      expect((await run(root, ['imports', 'propose', 'plan.json'])).code).toBe(0);
+    };
+    await propose(1);
+    const small = (await run(root, ['review', 'approve', 'A-1'], scriptedPrompter(['no']))).stderr;
+    for (const text of ['PHASE-TEXT', 'TASK-TITLE', 'TASK-TEXT', 'BODY-0.', 'ANSWER-TEXT']) expect(small, text).toContain(text);
+    expect(small).not.toContain('not shown here');
+    await propose(150);
+    const large = (await run(root, ['review', 'approve', 'A-2'], scriptedPrompter(['no']))).stderr;
+    expect(large).toMatch(/\d+ more lines are not shown here\. Read all of it before you approve: projectbrain imports show I-2/);
+    expect((await run(root, ['imports', 'show', 'I-2'])).stdout).toContain('BODY-149.');
+    expect((await run(root, ['review', 'show', 'A-2'])).stdout).toContain('BODY-149.');
   });
 
   it('changes nothing when the code does not match', async () => {
@@ -140,7 +163,7 @@ describe('task and question commands', () => {
       expect(r.code).toBe(0);
       expect(prompter.questions[0]).toBe('[a] approve   [r] reject   [s] skip   [q] stop  › ');
       // Each request is a short card: the kind, the text to judge, who proposed it and what approving does.
-      expect(r.stderr).toMatch(/── A-1  1\/3 ─+\nDecision\n\nUse SQLite\n\nDecision: Use SQLite\n\nProposed by codex, \d{4}-\d\d-\d\d \d\d:\d\d\nApprove: every agent follows this decision\./);
+      expect(r.stderr).toMatch(/── A-1  1\/3 ─+\nDecision\n\n│ Use SQLite\n│\n│ Decision: Use SQLite\n\nProposed by codex, \d{4}-\d\d-\d\d \d\d:\d\d\nApprove: every agent follows this decision\./);
       expect(r.stderr).not.toContain('[pending]');
       expect(r.stderr).not.toContain('\u001b[');
       // An unknown answer asks again.

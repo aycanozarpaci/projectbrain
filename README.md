@@ -1,8 +1,43 @@
 # ProjectBrain
 
+[![npm version](https://img.shields.io/npm/v/%40canozkanozarpaci%2Fprojectbrain?logo=npm)](https://www.npmjs.com/package/@canozkanozarpaci/projectbrain)
+[![CI](https://github.com/aycanozarpaci/projectbrain/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/aycanozarpaci/projectbrain/actions/workflows/ci.yml)
+[![Node.js version](https://img.shields.io/node/v/%40canozkanozarpaci%2Fprojectbrain?logo=nodedotjs&logoColor=white)](https://www.npmjs.com/package/@canozkanozarpaci/projectbrain)
+[![License](https://img.shields.io/npm/l/%40canozkanozarpaci%2Fprojectbrain)](LICENSE)
+
 **Shared, local project memory for AI coding agents.** ProjectBrain keeps what your agents need to know about a repository (its rules, decisions, tasks, open questions and handoff notes) in one place on your machine. Claude Code, Codex, Gemini CLI and other MCP clients read it at the start of every session and write back what they did. Nothing they propose takes effect until you approve it.
 
 ![The ProjectBrain dashboard: what waits for you, the work in progress and the agents on it](docs/screenshots/overview.png)
+
+[Install](#install) · [Quick start](#quick-start) · [Who is it for, and what does it do?](#who-is-it-for-and-what-does-it-do) · [What you can count on](#what-you-can-count-on) · [How it works](#how-it-works) · [The dashboard](#the-dashboard) · [Command guide](#command-guide) · [Safety and privacy](#safety-and-privacy) · [Development](#development) · [License](#license)
+
+## Install
+You need **Node.js 24 or later** on Windows, macOS or Linux (x64 or arm64). The SQLite driver ships prebuilt binaries for these platforms, so nothing is compiled during install.
+
+```sh
+npm install -g @canozkanozarpaci/projectbrain
+cd path/to/your/project
+projectbrain setup
+```
+That is all. `setup` scans the project, finds the coding agents on your computer, says what it will change, asks once and connects them. The package is published under a scope; the command it installs is `projectbrain`.
+
+If the terminal does not find `projectbrain` afterwards, open a new terminal window. If that does not help, npm's folder for commands is missing from your `PATH`: `npm prefix -g` prints it (on macOS and Linux, the commands are in `bin` inside it). The Node.js installer normally adds it. On Windows it can also get lost when `PATH` has grown too long; removing repeated entries helps.
+
+To try it without installing, run any command through npx, for example `npx @canozkanozarpaci/projectbrain init`. Connecting agents needs the global install: agents start ProjectBrain from a fixed path, and npx runs it from a temporary cache that npm may clear. `projectbrain setup` and `projectbrain agents install` refuse to run from npx for that reason.
+
+## Quick start
+```sh
+cd path/to/your/project
+projectbrain setup     # scan the project, connect your agents, offer to open the dashboard
+```
+
+1. **The scan** reads a few well-known files (package manifests, README, CI files) to learn the stack. It never runs project code and never opens `.env` files or keys. See [What discovery reads](#what-discovery-reads-and-what-it-never-reads).
+2. **Connecting** registers the ProjectBrain tools with Claude Code, Codex and Gemini CLI, for this project only, and adds a Claude Code hook that hands every new session the mandatory rules and the active task. Nothing changes before you agree, and your `CLAUDE.md`, `AGENTS.md` and `GEMINI.md` stay untouched. Then open a new agent session: one that is already open does not see ProjectBrain yet.
+3. **Work with your agent as usual.** It calls `pb_get_context` before a task, creates and moves tasks, records evidence, asks you questions and leaves handoff notes.
+4. **Review what waits for you**, either in the dashboard or in a terminal:
+   ```sh
+   projectbrain review      # goes through each proposal: approve, reject or skip, then confirm once with a typed code
+   ```
 
 ## Who is it for, and what does it do?
 
@@ -36,46 +71,6 @@ It is not the right tool for a team that needs a shared server: every person has
 - **Local-first.** One SQLite file per repository. No account, no cloud, no telemetry. ProjectBrain calls no LLM, and nothing about you or your projects leaves your machine. The only thing it can ask the internet is whether a newer version is out, and only if you say yes to that.
 
 It is not a coding agent. It is the notebook your agents share, with you as the editor.
-
-## Contents
-- [Who is it for, and what does it do?](#who-is-it-for-and-what-does-it-do)
-- [What you can count on](#what-you-can-count-on)
-- [Install](#install)
-- [Quick start](#quick-start)
-- [How it works](#how-it-works)
-- [The dashboard](#the-dashboard)
-- [Command guide](#command-guide)
-- [Safety and privacy](#safety-and-privacy)
-- [Development](#development)
-- [License](#license)
-
-## Install
-You need **Node.js 24 or later** on Windows, macOS or Linux (x64 or arm64). The SQLite driver ships prebuilt binaries for these platforms, so nothing is compiled during install.
-
-```sh
-npm install -g @canozkanozarpaci/projectbrain
-cd path/to/your/project
-projectbrain setup
-```
-That is all. `setup` scans the project, finds the coding agents on your computer, says what it will change, asks once and connects them. The package is published under a scope; the command it installs is `projectbrain`.
-
-If the terminal does not find `projectbrain` afterwards, open a new terminal window. If that does not help, npm's folder for commands is missing from your `PATH`: `npm prefix -g` prints it (on macOS and Linux, the commands are in `bin` inside it). The Node.js installer normally adds it. On Windows it can also get lost when `PATH` has grown too long; removing repeated entries helps.
-
-To try it without installing, run any command through npx, for example `npx @canozkanozarpaci/projectbrain init`. Connecting agents needs the global install: agents start ProjectBrain from a fixed path, and npx runs it from a temporary cache that npm may clear. `projectbrain setup` and `projectbrain agents install` refuse to run from npx for that reason.
-
-## Quick start
-```sh
-cd path/to/your/project
-projectbrain setup     # scan the project, connect your agents, offer to open the dashboard
-```
-
-1. **The scan** reads a few well-known files (package manifests, README, CI files) to learn the stack. It never runs project code and never opens `.env` files or keys. See [What discovery reads](#what-discovery-reads-and-what-it-never-reads).
-2. **Connecting** registers the ProjectBrain tools with Claude Code, Codex and Gemini CLI, for this project only, and adds a Claude Code hook that hands every new session the mandatory rules and the active task. Nothing changes before you agree, and your `CLAUDE.md`, `AGENTS.md` and `GEMINI.md` stay untouched. Then open a new agent session: one that is already open does not see ProjectBrain yet.
-3. **Work with your agent as usual.** It calls `pb_get_context` before a task, creates and moves tasks, records evidence, asks you questions and leaves handoff notes.
-4. **Review what waits for you**, either in the dashboard or in a terminal:
-   ```sh
-   projectbrain review      # goes through each proposal: approve, reject or skip, then confirm once with a typed code
-   ```
 
 ## How it works
 ```

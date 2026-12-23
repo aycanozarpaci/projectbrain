@@ -117,7 +117,6 @@ export function removeSessionHooks(settings: unknown): { settings: Json; removed
   return { settings: out, removed };
 }
 
-/** Commands a person runs to register the MCP server with each agent (printed, never executed). */
 // ---------------------------------------------------------------------------
 // Codex: a project-scoped server in <repo>/.codex/config.toml, so a Codex session sees only
 // the ProjectBrain server of the repository it works in. Codex reads that file only for
@@ -191,6 +190,50 @@ export function removeCodexConfig(content: string): { content: string | null; re
   return { content: rest.trim() === '' ? null : `${rest.replace(/\s*$/, '')}${eol}`, removed: true };
 }
 
+// ---------------------------------------------------------------------------
+// Gemini CLI: the same, in <repo>/.gemini/settings.json. Gemini CLI reads it only for trusted folders.
+// ---------------------------------------------------------------------------
+
+export const GEMINI_CONFIG = '.gemini/settings.json';
+
+const geminiServer = (cliBinPath: string, root: string, home?: string): Json => ({
+  command: 'node',
+  args: [cliBinPath.replace(/\\/g, '/'), 'mcp', '--root', root.replace(/\\/g, '/'), ...homeArgs(home), '--agent', 'gemini-cli'],
+});
+
+/** An entry `agents install` wrote: our server for Gemini CLI, whatever copy or folder it names. */
+const isOurGeminiServer = (v: unknown): boolean => isObj(v) && Array.isArray(v.args) && v.args.includes('mcp') && v.args.at(-1) === 'gemini-cli';
+
+/** Adds or refreshes the server; everything else in the settings stays. Refuses to replace a server someone else defined. */
+export function addGeminiServer(settings: unknown, cliBinPath: string, root: string, home?: string): Json {
+  const base: Json = isObj(settings) ? structuredClone(settings) : {};
+  const servers: Json = isObj(base.mcpServers) ? base.mcpServers : {};
+  if ('projectbrain' in servers && !isOurGeminiServer(servers.projectbrain)) {
+    throw new PbError('VALIDATION', msg('{file} already defines an MCP server named "projectbrain" that ProjectBrain did not write; remove it or edit it by hand. Nothing was changed.', { file: GEMINI_CONFIG }));
+  }
+  return { ...base, mcpServers: { ...servers, projectbrain: geminiServer(cliBinPath, root, home) } };
+}
+
+/** Removes the server `addGeminiServer` wrote, and `mcpServers` when it was the only one. */
+export function removeGeminiServer(settings: unknown): { settings: Json; removed: boolean } {
+  const base: Json = isObj(settings) ? structuredClone(settings) : {};
+  if (!isObj(base.mcpServers) || !isOurGeminiServer(base.mcpServers.projectbrain)) return { settings: base, removed: false };
+  const { projectbrain: _ours, ...servers } = base.mcpServers;
+  if (Object.keys(servers).length > 0) return { settings: { ...base, mcpServers: servers }, removed: true };
+  const { mcpServers: _none, ...rest } = base;
+  return { settings: rest, removed: true };
+}
+
+/** The arguments after `claude` that register the server for the folder Claude Code runs in. */
+export function claudeAddArgs(cliBinPath: string, root: string, home?: string): string[] {
+  const slashes = (p: string) => p.replace(/\\/g, '/');
+  return ['mcp', 'add', '--transport', 'stdio', '--scope', 'local', 'projectbrain', '--', 'node', slashes(cliBinPath), 'mcp', '--root', slashes(root), ...homeArgs(home), '--agent', 'claude-code'];
+}
+
+/** The arguments after `claude` that remove it again. */
+export const CLAUDE_REMOVE_ARGS = ['mcp', 'remove', '--scope', 'local', 'projectbrain'];
+
+/** What registers the MCP server with each agent, as text for a person who does it by hand. */
 export function mcpRegistration(agent: AgentName, cliBinPath: string, root: string, home?: string): string[] {
   const bin = cliBinPath.replace(/\\/g, '/');
   const repo = root.replace(/\\/g, '/');
@@ -208,8 +251,9 @@ export function mcpRegistration(agent: AgentName, cliBinPath: string, root: stri
       ];
     case 'gemini':
       return [
-        '# Gemini CLI: add to .gemini/settings.json (check the Gemini CLI docs for your version)',
-        JSON.stringify({ mcpServers: { projectbrain: { command: 'node', args: [bin, 'mcp', '--root', repo, ...homeArgs(home), '--agent', 'gemini-cli'] } } }, null, 2),
+        `# Gemini CLI (project scope): \`projectbrain agents install --gemini\` writes this to ${GEMINI_CONFIG} in this repository.`,
+        '# Gemini CLI reads it only when you trust the folder.',
+        JSON.stringify({ mcpServers: { projectbrain: geminiServer(bin, repo, home) } }, null, 2),
       ];
   }
 }

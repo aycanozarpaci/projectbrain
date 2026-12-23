@@ -34,10 +34,10 @@ export const nonInteractive: Prompter = {
 };
 
 /** Runs the CLI in-process. */
-export async function run(cwd: string, args: string[], prompter: Prompter = nonInteractive): Promise<RunResult> {
+export async function run(cwd: string, args: string[], prompter: Prompter = nonInteractive, more: Partial<Io> = {}): Promise<RunResult> {
   let stdout = '';
   let stderr = '';
-  const io: Io = { cwd, out: (t) => (stdout += t), err: (t) => (stderr += t), prompter };
+  const io: Io = { cwd, out: (t) => (stdout += t), err: (t) => (stderr += t), prompter, ...more };
   const code = await main(args, io);
   return { code, stdout, stderr };
 }

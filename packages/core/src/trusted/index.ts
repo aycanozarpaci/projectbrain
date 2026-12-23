@@ -31,7 +31,7 @@ import { evaluateGate, getTaskRow } from '../tasks.js';
 import { applyImport, rejectImport } from './imports.js';
 
 export { createConfirmationCode, type ConfirmationChannel, type HumanConfirmation } from './confirmation.js';
-export { trustProject } from './projects.js';
+export { startOver, trustProject } from './projects.js';
 export { addPhase, editPhase, removePhase, waiveTaskReview } from './phases.js';
 
 function getPendingApproval(tx: Executor, projectId: number, id: number): ApprovalRow {

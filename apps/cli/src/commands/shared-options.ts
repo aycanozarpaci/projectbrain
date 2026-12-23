@@ -31,6 +31,13 @@ export async function withProject<T>(io: Io, fn: (ctx: ProjectContext) => T | Pr
   }
 }
 
+/** A yes or no at the terminal; Enter means `byDefault`. The question already shows the choices. */
+export async function askYesNo(io: Io, question: string, byDefault: boolean): Promise<boolean> {
+  const answer = (await io.prompter.ask(`${question} `)).trim();
+  if (answer === '') return byDefault;
+  return new RegExp(`^(y(es)?|${tx('y(es)?')})$`, 'i').test(answer);
+}
+
 export function refId(input: string, entity: RefEntity): number {
   return parseRef(input, entity).id;
 }

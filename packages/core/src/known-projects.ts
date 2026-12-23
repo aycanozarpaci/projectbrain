@@ -1,7 +1,7 @@
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { openDatabase, peekDatabase, type Connection, type DatabasePeek } from '@projectbrain/db';
+import { BACKUP_FILE, foldIntoOneFile, openDatabase, peekDatabase, type Connection, type DatabasePeek } from '@projectbrain/db';
 import { msg, PbError } from '@projectbrain/shared';
 import { z } from 'zod';
 import { DB_FILE, DB_RELATIVE_PATH, PB_DIR } from './context.js';
@@ -140,6 +140,43 @@ export function createKnown<T extends { uid: string | null }>(root: string, ensu
       conn.close();
       throw err;
     }
+  });
+}
+
+/**
+ * Moves this folder's database into a new folder next to it, so the next `init` starts empty.
+ * Returns that folder. Nothing is deleted. Only core/trusted calls this.
+ */
+export function setAsideDatabase(root: string, now = new Date()): string {
+  refuseTracked(root);
+  return locked(root, () => {
+    const inUse = () => new PbError('VALIDATION', msg('{file} is in use, so it was not moved. Close the ProjectBrain dashboard and the agent sessions of this project, then try again.', { file: fileOf(root) }));
+    const uid = knownUid(root);
+    if (uid === undefined) return refuse(root, 'foreign');
+    const conn = open(root, uid, (run) => run());
+    let whole: boolean;
+    try {
+      whole = foldIntoOneFile(conn);
+    } finally {
+      conn.close();
+    }
+    if (!whole) throw inUse();
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const name = `backup-${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}`;
+    let dir = join(root, PB_DIR, name);
+    for (let n = 2; existsSync(dir); n += 1) dir = join(root, PB_DIR, `${name}-${n}`);
+    mkdirSync(dir);
+    try {
+      renameSync(fileOf(root), join(dir, DB_FILE));
+    } catch (err) {
+      rmSync(dir, { recursive: true, force: true });
+      if (/^(EBUSY|EPERM|EACCES)$/.test((err as { code?: string }).code ?? '')) throw inUse();
+      throw err;
+    }
+    // The copy from before the last upgrade belongs to the same data.
+    const earlier = join(root, PB_DIR, BACKUP_FILE);
+    if (existsSync(earlier)) renameSync(earlier, join(dir, BACKUP_FILE));
+    return dir;
   });
 }
 

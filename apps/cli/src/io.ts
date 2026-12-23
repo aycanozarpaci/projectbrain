@@ -1,5 +1,6 @@
 import { createInterface } from 'node:readline/promises';
 import { readSettingsOrDefaults, type Language } from '@projectbrain/core';
+import { agentTools, type AgentTools } from './agent-tools.js';
 import { colorFor } from './color.js';
 import { openInBrowser } from './open-browser.js';
 
@@ -17,6 +18,8 @@ export interface Io {
   prompter: Prompter;
   /** Opens a URL in the default browser; absent in tests, where nothing is opened. */
   openUrl?: (url: string) => boolean;
+  /** Installed coding agents and Claude Code's own command; absent in tests, where neither is touched. */
+  agentTools?: AgentTools;
   /** Language for people at the terminal (the `language` setting); English when absent, as in tests. */
   language?: Language;
   /** Colours on the terminal the person reads (stderr); off when absent, as in tests. */
@@ -48,6 +51,7 @@ export function processIo(): Io {
     err: (t) => process.stderr.write(t),
     prompter: ttyPrompter(),
     openUrl: openInBrowser,
+    agentTools,
     language: readSettingsOrDefaults().language ?? 'en',
     color: colorFor(process.stderr) && colorFor(process.stdout),
     get columns() {

@@ -52,7 +52,8 @@ try {
   const shim = join(install, 'node_modules', '.bin', process.platform === 'win32' ? 'projectbrain.cmd' : 'projectbrain');
   check('installs with a bin shim', existsSync(bin) && existsSync(shim));
 
-  const env = { ...process.env, PROJECTBRAIN_HOME: home };
+  // Its own Claude Code settings folder too, so nothing here can reach the person's.
+  const env = { ...process.env, PROJECTBRAIN_HOME: home, CLAUDE_CONFIG_DIR: join(work, 'claude') };
   const pb = (args, cwd = repo) => execFileSync(process.execPath, [bin, ...args], { cwd, env, encoding: 'utf8' });
 
   check('--version matches the package', pb(['--version'], work).trim() === version, version);
@@ -63,6 +64,9 @@ try {
   writeFileSync(join(repo, '.env'), 'SECRET=PB_SMOKE_CANARY\n');
   const init = pb(['init']);
   check('init detects the stack and skips .env', /React/.test(init) && /\.env\s+\(secret\)/.test(init));
+
+  const setup = pb(['setup', '--yes', '--codex']);
+  check('setup connects an agent without questions', /Connected\./.test(setup) && readFileSync(join(repo, '.codex', 'config.toml'), 'utf8').includes('[mcp_servers.projectbrain]'));
 
   const context = JSON.parse(pb(['context', '--json']));
   check('context reports token savings', context.savings.equivalentTokens >= context.savings.deliveredTokens && context.savings.sourceFiles > 0, JSON.stringify(context.savings));

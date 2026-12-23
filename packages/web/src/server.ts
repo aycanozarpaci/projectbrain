@@ -104,8 +104,6 @@ export interface UiOptions {
   /** Folder of the project registry; defaults to ~/.projectbrain. */
   home?: string;
   approvals?: UiApprovals;
-  /** The CLI entry point, so the connect wizard can show the exact `claude mcp add` line. */
-  cliBin?: string;
   /** Claude Code's settings file, read by the connect wizard; defaults to ~/.claude.json. */
   claudeConfig?: string;
   /** The ProjectBrain version, shown in Settings. */
@@ -308,7 +306,7 @@ export function createUiServer(opts: UiOptions = {}): Server {
   const home = opts.home ?? projectbrainHome();
   const approvals = opts.approvals;
   const startedAt = new Date().toISOString();
-  const connectEnv: ConnectEnv = { cliBin: opts.cliBin ?? null, claudeConfig: opts.claudeConfig ?? claudeConfigFile(), platform: process.platform };
+  const connectEnv: ConnectEnv = { claudeConfig: opts.claudeConfig ?? claudeConfigFile() };
   const headers = securityHeaders(approvals !== undefined);
   const sessions = new Set<string>();
   const challenges = new Map<string, Challenge>();

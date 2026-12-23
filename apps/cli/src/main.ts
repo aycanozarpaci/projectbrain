@@ -12,6 +12,7 @@ import { registerImportCommands } from './commands/imports.js';
 import { registerLanguageCommand } from './commands/language.js';
 import { registerLinkCommands } from './commands/links.js';
 import { registerProjectCommands } from './commands/projects.js';
+import { registerSetupCommand } from './commands/setup.js';
 import { registerUiCommand } from './commands/ui.js';
 import { registerReviewCommands } from './commands/review.js';
 import { registerWorkCommands } from './commands/work.js';
@@ -71,7 +72,7 @@ export function buildProgram(io: Io, setExitCode: (code: number) => void = () =>
   program
     .name('projectbrain')
     .description('Local-first project memory and coordination for AI coding agents')
-    .version('1.1.0')
+    .version('1.1.1')
     .showHelpAfterError()
     .exitOverride()
     .configureOutput({ writeOut: (s) => io.out(s), writeErr: (s) => io.err(s), outputError: (s, write) => write(commanderError(s)) })
@@ -91,13 +92,14 @@ export function buildProgram(io: Io, setExitCode: (code: number) => void = () =>
       const ref = program.opts<{ project?: string }>().project;
       if (ref !== undefined) io.cwd = resolveProjectRef(ref, io.cwd).root;
     });
+  registerSetupCommand(program, io, waitForStop, setExitCode);
   registerDiscoveryCommands(program, io);
   registerWorkCommands(program, io);
   registerReviewCommands(program, io);
   registerImportCommands(program, io);
   registerExecutionCommands(program, io, setExitCode);
   registerContextCommands(program, io);
-  registerAgentCommands(program, io);
+  registerAgentCommands(program, io, setExitCode);
   registerProjectCommands(program, io);
   registerLinkCommands(program, io);
   registerConfigCommands(program, io);

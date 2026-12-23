@@ -86,6 +86,19 @@ export function openDatabase(file: string, { check, migrating = (run) => run() }
   };
 }
 
+/**
+ * Puts the write-ahead log into the database file, so that the one file holds everything. False
+ * when another process has the database open: SQLite then keeps the log.
+ */
+export function foldIntoOneFile({ sqlite }: Connection): boolean {
+  try {
+    return sqlite.pragma('journal_mode = DELETE', { simple: true }) === 'delete';
+  } catch (err) {
+    if (/^SQLITE_(BUSY|LOCKED)/.test((err as { code?: string }).code ?? '')) return false;
+    throw err;
+  }
+}
+
 /** Runs `fn` in an IMMEDIATE transaction so concurrent writers wait instead of failing mid-way. */
 export function writeTransaction<T>(db: Db, fn: (tx: Executor) => T): T {
   return db.transaction((tx) => fn(tx), { behavior: 'immediate' });

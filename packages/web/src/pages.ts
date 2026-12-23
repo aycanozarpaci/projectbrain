@@ -14,7 +14,6 @@ import {
   listEvents,
   listHandoffs,
   listPhases,
-  mcpRegistration,
   nextWork,
   pageApprovals,
   pageQuestions,
@@ -118,12 +117,9 @@ export interface ConnectChoice {
   missing: boolean;
 }
 
-/** What the wizard reads on this machine: the CLI entry point and Claude Code's settings file. */
+/** What the wizard reads on this machine: Claude Code's settings file. */
 export interface ConnectEnv {
-  /** For the exact `claude mcp add` line; without it the wizard shows `agents register`. */
-  cliBin: string | null;
   claudeConfig: string;
-  platform: string;
 }
 
 export const CONNECT_STEPS = 4;
@@ -165,30 +161,23 @@ function claudeRegistration(ctx: ProjectContext, p: ProjectLink, env: ConnectEnv
   const read = readClaudeConfig(env.claudeConfig);
   if (!read.ok) return { ready: false, body: html`<p class="wizard-warn">${read.reason === 'missing' ? m.noConfig(env.claudeConfig) : m.badConfig(env.claudeConfig)}</p>` };
   const r = checkClaudeRegistration(read.json, ctx.root);
-  const win = env.platform === 'win32';
-  const fix = (path: string): string => {
-    if (env.cliBin === null) return cmd(p, 'agents register --claude');
-    const line = mcpRegistration('claude', env.cliBin, path, customHome())[1] ?? '';
-    return win ? `cd /d ${path.replace(/\//g, '\\')}\n${line}` : `cd "${path}"\n${line}`;
-  };
-  const howTo = env.cliBin === null ? m.registerPrint : win ? m.registerWin : m.registerPosix;
   const rows: Html[] = [];
-  const fixes: string[] = [];
+  let missing = false;
   for (const e of r.entries) {
     const ok = e.registered && (e.serverRoot === null || samePath(e.serverRoot, ctx.root));
     const label = !e.registered ? m.pathMissing(e.path) : ok ? m.pathOk(e.path) : m.pathOther(e.path, e.serverRoot ?? '');
     rows.push(stateRow(ok, label, ok ? m.found : m.notYet));
-    if (!ok) fixes.push(fix(e.path));
+    if (!ok) missing = true;
   }
   if (r.entries.length === 0 && !r.userScope) {
     rows.push(stateRow(false, m.noEntries, m.notYet));
-    fixes.push(fix(ctx.root.replace(/\\/g, '/')));
+    missing = true;
   }
-  const ready = r.userScope || (r.entries.length > 0 && fixes.length === 0);
+  const ready = r.userScope || (r.entries.length > 0 && !missing);
   return {
     ready,
     body: html`<ul class="state">${rows}</ul>${r.userScope ? html`<p class="wizard-warn">${m.userScope}</p>` : ''}${
-      fixes.length ? html`<p>${howTo}</p>${env.cliBin === null ? html`<pre>${fixes[0] ?? ''}</pre>` : fixes.map((x) => html`<pre>${x}</pre>`)}` : ''
+      missing ? html`<p>${m.registerRun}</p><pre>${cmd(p, 'agents doctor')}</pre>` : ''
     }`,
   };
 }
@@ -215,9 +204,8 @@ ${nav(html`<a class="button" href="${close}">${M().server.cancel}</a>`, html`<bu
   } else if (c.step === 2) {
     title = m.installTitle;
     const setup = readAgentSetup(ctx.root);
-    const writes = c.hook || c.codex || c.docs;
     const rows = [...(c.hook ? [stateRow(setup.hook, m.hookFile, setup.hook ? m.found : m.notYet)] : []), ...(c.codex ? [stateRow(setup.codex, m.codexFile, setup.codex ? m.found : m.notYet)] : [])];
-    body = html`${writes ? html`<p>${m.installText}</p><pre>${cmd(p, installArgs(c))}</pre>` : html`<p>${m.installNothing}</p>`}
+    body = html`<p>${m.installText}</p><pre>${cmd(p, installArgs(c))}</pre>
 ${rows.length ? html`<ul class="state">${rows}</ul>` : ''}
 ${nav(backTo(1), html`${rows.length ? recheck(2) : ''}${nextTo(3)}`)}`;
   } else if (c.step === 3) {

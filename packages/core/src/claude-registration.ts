@@ -101,3 +101,33 @@ export function checkClaudeRegistration(config: unknown, repoRoot: string, cliBi
   }
   return { entries, userScope: user.registered, findings };
 }
+
+export interface ClaudeSpelling {
+  /** The path as Claude Code would store it, with forward slashes. */
+  path: string;
+  /** A server is registered there, but it starts the wrong thing: remove it first. */
+  replace: boolean;
+}
+
+/**
+ * Every spelling of this folder that has no working registration yet. A terminal and an editor may
+ * open the same Windows folder with another drive-letter case, so both cases count there, besides
+ * the spellings Claude Code already knows.
+ */
+export function missingClaudeRegistrations(config: unknown, repoRoot: string, cliBin: string, platform: NodeJS.Platform = process.platform): ClaudeSpelling[] {
+  const { entries } = checkClaudeRegistration(config, repoRoot);
+  const own = repoRoot.replace(/\\/g, '/');
+  const paths = platform === 'win32' && /^[a-z]:/i.test(own) ? [own[0]!.toUpperCase() + own.slice(1), own[0]!.toLowerCase() + own.slice(1)] : [own];
+  // Claude Code stores forward slashes; an entry with backslashes is an old one no session reads any more.
+  for (const e of entries) if (!paths.includes(e.path) && !(platform === 'win32' && e.path.includes('\\'))) paths.push(e.path);
+  return paths.flatMap((path): ClaudeSpelling[] => {
+    const e = entries.find((x) => x.path === path);
+    if (e === undefined || !e.registered) return [{ path, replace: false }];
+    const works = (e.serverRoot === null || samePath(e.serverRoot, repoRoot)) && (e.serverBin === null || samePath(e.serverBin, cliBin));
+    return works ? [] : [{ path, replace: true }];
+  });
+}
+
+/** The spellings of this folder that have a ProjectBrain server, for taking it away again. */
+export const claudeRegistrations = (config: unknown, repoRoot: string): string[] =>
+  checkClaudeRegistration(config, repoRoot).entries.filter((e) => e.registered).map((e) => e.path);

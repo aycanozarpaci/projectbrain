@@ -46,10 +46,15 @@ const allowed: Record<keyof typeof packages, string[]> = {
 
 const PROCESS_SPAWNING = /^(node:)?child_process$|^execa$|^cross-spawn$|^shelljs$|^(node:)?cluster$/;
 /**
- * The one exception: `projectbrain ui` opens the person's browser at its own loopback sign-in URL.
- * The file accepts only http://127.0.0.1 URLs and passes them as a single argument, without a shell.
+ * The two exceptions, both in the CLI and both without a shell:
+ * - `projectbrain ui` opens the person's browser at its own loopback sign-in URL. The file accepts
+ *   only http://127.0.0.1 URLs and passes them as a single argument.
+ * - `setup` and `agents install/uninstall/doctor` ask the person's installed Claude Code to add or
+ *   remove the ProjectBrain server, after the person agreed.
  */
-const MAY_SPAWN = new Set([join('apps', 'cli', 'src', 'open-browser.ts')]);
+const BROWSER = join('apps', 'cli', 'src', 'open-browser.ts');
+const CLAUDE = join('apps', 'cli', 'src', 'agent-tools.ts');
+const MAY_SPAWN = new Set([CLAUDE, BROWSER]);
 
 describe('architecture boundaries', () => {
   for (const [name, dir] of Object.entries(packages) as Array<[keyof typeof packages, string]>) {
@@ -74,13 +79,16 @@ describe('architecture boundaries', () => {
     }
   });
 
-  it('only the browser opener starts a process, and only for loopback URLs', () => {
+  it('only the browser opener and the Claude Code registration start a process, never through a shell', () => {
     const files = Object.values(packages).flatMap((dir) => sourceFiles(dir));
     const spawning = files.filter((file) => imports(file).some((spec) => PROCESS_SPAWNING.test(spec))).map((file) => relative(repo, file));
-    expect(spawning).toEqual([...MAY_SPAWN]);
-    const source = readFileSync(join(repo, [...MAY_SPAWN][0]!), 'utf8');
-    expect(source).toContain('^http:\\/\\/127\\.0\\.0\\.1:');
-    expect(source).not.toMatch(/shell:\s*true|\bexec(Sync)?\(/);
+    expect(spawning.sort()).toEqual([...MAY_SPAWN].sort());
+    for (const file of MAY_SPAWN) expect(readFileSync(join(repo, file), 'utf8'), file).not.toMatch(/shell:|\bexec(Sync)?\(/);
+    expect(readFileSync(join(repo, BROWSER), 'utf8')).toContain('^http:\\/\\/127\\.0\\.0\\.1:');
+    // One call, and only the two fixed commands reach it.
+    const claude = readFileSync(join(repo, CLAUDE), 'utf8');
+    expect(claude.match(/spawnSync\(/g)).toHaveLength(1);
+    expect(claude.match(/=> runClaude\(.*$/gm)).toEqual([expect.stringContaining('claudeAddArgs('), expect.stringContaining('CLAUDE_REMOVE_ARGS')]);
   });
 
   it('the MCP server can never import human-approval code', () => {

@@ -54,22 +54,23 @@ You need **Node.js 24 or later** on Windows, macOS or Linux (x64 or arm64). The 
 
 ```sh
 npm install -g @canozkanozarpaci/projectbrain
-projectbrain --help
+cd path/to/your/project
+projectbrain setup
 ```
-The package is published under a scope; the command it installs is `projectbrain`.
+That is all. `setup` scans the project, finds the coding agents on your computer, says what it will change, asks once and connects them. The package is published under a scope; the command it installs is `projectbrain`.
 
-To try it without installing, run any command through npx, for example `npx @canozkanozarpaci/projectbrain init`. Connecting agents needs the global install: agents start ProjectBrain from a fixed path, and npx runs it from a temporary cache that npm may clear. `projectbrain agents install` refuses to run from npx for that reason.
+If the terminal does not find `projectbrain` afterwards, open a new terminal window. If that does not help, npm's folder for commands is missing from your `PATH`: `npm prefix -g` prints it (on macOS and Linux, the commands are in `bin` inside it). The Node.js installer normally adds it. On Windows it can also get lost when `PATH` has grown too long; removing repeated entries helps.
+
+To try it without installing, run any command through npx, for example `npx @canozkanozarpaci/projectbrain init`. Connecting agents needs the global install: agents start ProjectBrain from a fixed path, and npx runs it from a temporary cache that npm may clear. `projectbrain setup` and `projectbrain agents install` refuse to run from npx for that reason.
 
 ## Quick start
 ```sh
-cd path/to/your/repo
-projectbrain init                                # scan the repository safely; creates .projectbrain/brain.db
-projectbrain agents install --claude --codex     # connect your agents; shows a diff and asks before writing
-projectbrain ui                                  # open the dashboard at http://127.0.0.1:7999
+cd path/to/your/project
+projectbrain setup     # scan the project, connect your agents, offer to open the dashboard
 ```
 
-1. **`init`** reads a few well-known files (package manifests, README, CI files) to learn the stack. It never runs project code and never opens `.env` files or keys. See [What discovery reads](#what-discovery-reads-and-what-it-never-reads).
-2. **`agents install`** adds the ProjectBrain MCP server for Codex and prints the one-line `claude mcp add …` command for Claude Code. With `--hook`, it also adds a Claude Code session-start hook that hands every session the mandatory rules and the active task. Add `--no-instructions` to leave your `CLAUDE.md` / `AGENTS.md` / `GEMINI.md` untouched.
+1. **The scan** reads a few well-known files (package manifests, README, CI files) to learn the stack. It never runs project code and never opens `.env` files or keys. See [What discovery reads](#what-discovery-reads-and-what-it-never-reads).
+2. **Connecting** registers the ProjectBrain tools with Claude Code, Codex and Gemini CLI, for this project only, and adds a Claude Code hook that hands every new session the mandatory rules and the active task. Nothing changes before you agree, and your `CLAUDE.md`, `AGENTS.md` and `GEMINI.md` stay untouched. Then open a new agent session: one that is already open does not see ProjectBrain yet.
 3. **Work with your agent as usual.** It calls `pb_get_context` before a task, creates and moves tasks, records evidence, asks you questions and leaves handoff notes.
 4. **Review what waits for you**, either in the dashboard or in a terminal:
    ```sh
@@ -122,7 +123,8 @@ References look like `T-1` (task), `P-1` (phase), `Q-1` (question), `D-1` (decis
 
 ### Setup and status
 ```sh
-projectbrain init              # scan safely and create or refresh .projectbrain/brain.db (safe to run again)
+projectbrain setup             # set up a project step by step: scan, connect agents, open the dashboard
+projectbrain init              # only the scan: create or refresh .projectbrain/brain.db (safe to run again)
 projectbrain status            # re-check sources, mark changed facts as stale, show the summary
 projectbrain doctor            # check the database, journal chain, approvals, tasks and sources
 projectbrain export --format markdown --out brain.md   # a readable snapshot; --events adds the full journal (JSON)
@@ -184,15 +186,20 @@ ProjectBrain does not interpret your documents; the agent does, and you review t
 
 ### Connecting agents
 ```sh
-projectbrain agents install --claude --codex --hook    # diff, confirm, write (--dry-run previews, --yes skips the prompt)
+projectbrain setup                                     # everything at once; safe to run again
+projectbrain agents install --claude --codex --hook    # one step only: full diff, confirm, write (--dry-run previews, --yes skips the prompt)
 projectbrain agents install --claude --codex --hook --no-instructions   # leave CLAUDE.md / AGENTS.md / GEMINI.md alone
-projectbrain agents register                           # print the MCP registration commands again
-projectbrain agents doctor                             # read-only: does Claude Code load the server here?
+projectbrain agents doctor                             # does Claude Code load the server here? Offers to fix it
 projectbrain agents uninstall --claude --codex         # remove exactly what install added
+projectbrain agents register                           # print the registrations, to do it by hand
 ```
-- **Claude Code:** run the printed `claude mcp add --transport stdio --scope local projectbrain -- …` line in the repository. Claude Code keeps it per exact folder path; on Windows, `d:\repo` and `D:\repo` count as two projects, and `agents doctor` prints the fix for a missing spelling.
-- **Codex:** `--codex` writes `[mcp_servers.projectbrain]` to `<repo>/.codex/config.toml` between marker comments. Codex reads that file only for projects you trust. It holds paths on your machine, so keep it out of git.
-- **Gemini CLI:** ProjectBrain prints an `mcpServers` entry for `.gemini/settings.json`.
+- **Claude Code:** ProjectBrain runs Claude Code's own `claude mcp add --scope local` for you. Claude Code keeps the server per exact folder path, and on Windows `d:\repo` and `D:\repo` count as two projects, so both are registered. Only when Claude Code's program is not found do you get the command to run yourself.
+- **Codex:** the server goes to `[mcp_servers.projectbrain]` in `<repo>/.codex/config.toml`, between marker comments. Codex reads that file only for projects you trust.
+- **Gemini CLI:** the server goes to `mcpServers.projectbrain` in `<repo>/.gemini/settings.json`. Gemini CLI reads that file only for folders you trust.
+
+The Codex and Gemini files hold paths on your machine, so keep them out of git if others use the repository.
+
+**Starting over:** when a project already has records, `setup` asks whether to continue with them or to start empty. Starting over moves the old database to `.projectbrain/backup-<date>/` and deletes nothing. To go back, close the dashboard and the agent sessions, copy that `brain.db` over the new one in `.projectbrain/` and accept it with `projectbrain projects add`.
 
 Each repository gets its own server registration, so an agent sees only the project it works in; a call for another project is refused with `PROJECT_MISMATCH`. The server has seven tools: `pb_get_context`, `pb_get_status`, `pb_task`, `pb_memory`, `pb_decision`, `pb_question` and `pb_request_approval`. None of them can approve, reject or archive anything, and the MCP package cannot import the code that does.
 
@@ -253,7 +260,7 @@ It never:
 `init` lists the files it skipped and why, including files and folders the system does not let it read; those never stop the scan.
 
 ### Where data lives
-`.projectbrain/brain.db` in the repository root, with its own `.gitignore` so it is never committed. Before a new version of ProjectBrain changes the database, it keeps one copy of it as `.projectbrain/brain.before-upgrade.db`; an older version refuses a database that a newer one has changed. Outside repositories, ProjectBrain writes only the project registry, your settings, the record of which databases are yours and, if you allowed it, the newest version number, all in `~/.projectbrain/`. `agents install` / `uninstall` write agent configuration only after you confirm the diff.
+`.projectbrain/brain.db` in the repository root, with its own `.gitignore` so it is never committed. Before a new version of ProjectBrain changes the database, it keeps one copy of it as `.projectbrain/brain.before-upgrade.db`; an older version refuses a database that a newer one has changed. Outside repositories, ProjectBrain writes only the project registry, your settings, the record of which databases are yours and, if you allowed it, the newest version number, all in `~/.projectbrain/`. `setup` and `agents install` / `uninstall` / `doctor` change agent configuration only after you agree; for Claude Code that is its own settings file, changed by its own command.
 
 ### Security model in short
 ProjectBrain keeps agents from approving their own proposals through MCP, and shows you what you approve: you approve with a typed code in a terminal, or in the dashboard you opened from one, and the approval holds only for the text you saw. Databases from somewhere else are not used until you accept them.

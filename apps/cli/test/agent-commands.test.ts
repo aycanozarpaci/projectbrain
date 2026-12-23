@@ -5,7 +5,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { ContextResult, SearchHit, TaskView } from '@projectbrain/shared';
 import { estimateTokens, openProject, tokenSavings } from '@projectbrain/core';
-import { makeTsApp, removeDir, tempDir } from '../../../packages/core/test/helpers.js';
+import { makeTsApp, removeDir, tempDir, writeFiles } from '../../../packages/core/test/helpers.js';
 import { BIN, run, scriptedPrompter, spawnCli } from './helpers.js';
 import { assertLastingInstall } from '../src/commands/agents.js';
 
@@ -164,11 +164,17 @@ describe('agents install / uninstall', () => {
     expect(read('.claude/settings.local.json')).toContain('--hook projectbrain');
     expect(r.stdout).toContain('claude mcp add --transport stdio --scope local projectbrain');
 
-    // Gemini has no project file besides GEMINI.md: nothing to write, only the registration command.
+    // Gemini CLI has a project file for the server too, and other settings in it stay.
+    writeFiles(root, { '.gemini/settings.json': JSON.stringify({ theme: 'Dark', mcpServers: { other: { command: 'x' } } }) });
     const gemini = await run(root, ['agents', 'install', '--gemini', '--no-instructions', '--yes']);
     expect(gemini.code).toBe(0);
-    expect(gemini.stdout).toContain('No files to change.');
+    const settings = JSON.parse(read('.gemini/settings.json'));
+    expect(settings).toMatchObject({ theme: 'Dark', mcpServers: { other: { command: 'x' }, projectbrain: { command: 'node' } } });
+    expect(settings.mcpServers.projectbrain.args.slice(-2)).toEqual(['--agent', 'gemini-cli']);
+    expect((await run(root, ['agents', 'install', '--gemini', '--no-instructions', '--yes'])).stdout).toContain('Nothing to change');
     expect(docs()).toEqual(before);
+    expect((await run(root, ['agents', 'uninstall', '--gemini', '--yes'])).code).toBe(0);
+    expect(JSON.parse(read('.gemini/settings.json'))).toEqual({ theme: 'Dark', mcpServers: { other: { command: 'x' } } });
   });
 
   it('says when an earlier install left a section that --no-instructions keeps', async () => {

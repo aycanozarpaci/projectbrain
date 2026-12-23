@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 
-// The only place in ProjectBrain that starts a process (see the boundaries test): it hands the
+// Besides agent-tools.ts the only place in ProjectBrain that starts a process (see the boundaries test): it hands the
 // dashboard's own sign-in URL to the system's browser opener. Nothing from a repository ever
 // reaches it.
 

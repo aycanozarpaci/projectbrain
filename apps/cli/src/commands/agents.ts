@@ -1,38 +1,46 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 import type { Command } from 'commander';
 import {
+  addGeminiServer,
   addSessionHook,
   AGENTS,
   checkClaudeRegistration,
   CLAUDE_LOCAL_SETTINGS,
   claudeConfigFile,
+  claudeRegistrations,
   readClaudeConfig,
   CODEX_CONFIG,
   codexServerBlock,
   customHome,
+  GEMINI_CONFIG,
   hookCommand,
   instructionSection,
   INSTRUCTION_FILES,
   installedBins,
   mcpRegistration,
+  missingClaudeRegistrations,
   recordIntegration,
   samePath,
   removeCodexConfig,
+  removeGeminiServer,
   removeSection,
   removeSessionHooks,
   upsertCodexConfig,
   upsertSection,
   type AgentName,
   type ClaudeRegistrationReport,
+  type ClaudeSpelling,
   type ProjectContext,
 } from '@projectbrain/core';
 import { PbError } from '@projectbrain/shared';
-import { emit, resolveFrom } from '../common.js';
+import type { ClaudeCommand } from '../agent-tools.js';
+import { emit, EXIT, resolveFrom } from '../common.js';
 import { translateText, tx } from '../i18n.js';
 import type { Io } from '../io.js';
-import { withProject } from './shared-options.js';
+import { askYesNo, withProject } from './shared-options.js';
 
 /** The CLI entry point, used in hook commands and MCP registrations. */
 export const CLI_BIN = fileURLToPath(new URL('../bin.js', import.meta.url));
@@ -77,14 +85,40 @@ function read(root: string, rel: string): string | null {
   return existsSync(p) ? readFileSync(p, 'utf8') : null;
 }
 
-function readSettings(root: string): { text: string | null; json: unknown } {
-  const text = read(root, CLAUDE_LOCAL_SETTINGS);
+function readSettings(root: string, rel = CLAUDE_LOCAL_SETTINGS): { text: string | null; json: unknown } {
+  const text = read(root, rel);
   if (text === null || text.trim() === '') return { text, json: {} };
   try {
     return { text, json: JSON.parse(text) };
   } catch {
-    throw new PbError('VALIDATION', tx('{file} is not valid JSON; fix it first, nothing was changed', { file: CLAUDE_LOCAL_SETTINGS }));
+    throw new PbError('VALIDATION', tx('{file} is not valid JSON; fix it first, nothing was changed', { file: rel }));
   }
+}
+
+/** Registrations Claude Code itself has to add or remove, one per spelling of the folder. */
+interface ClaudeStep {
+  command: ClaudeCommand;
+  add: ClaudeSpelling[];
+  remove: string[];
+}
+
+/** Everything an install or uninstall does; shown to the person before any of it happens. */
+export interface AgentPlan {
+  changes: Change[];
+  claude: ClaudeStep | null;
+}
+
+export const changedFiles = (plan: AgentPlan): string[] => plan.changes.filter((c) => c.before !== c.after).map((c) => c.path);
+const stepCount = (plan: AgentPlan): number => (plan.claude === null ? 0 : plan.claude.add.length + plan.claude.remove.length);
+
+/** What has to be registered with Claude Code, or null when that has to be done by hand. */
+function claudeStep(io: Io, root: string): ClaudeStep | null {
+  const command = io.agentTools?.claude(root) ?? null;
+  if (command === null) return null;
+  const config = readClaudeConfig(claudeConfigFile());
+  // A file Claude Code cannot read either is for the person to look at; a missing one it creates.
+  if (!config.ok && config.reason === 'invalid') return null;
+  return { command, add: missingClaudeRegistrations(config.ok ? config.json : {}, root, CLI_BIN), remove: [] };
 }
 
 function describe(changes: Change[]): string[] {
@@ -101,27 +135,19 @@ function describe(changes: Change[]): string[] {
   return out;
 }
 
-async function applyChanges(io: Io, changes: Change[], opts: AgentsOptions, root: string): Promise<boolean> {
-  const real = changes.filter((c) => c.before !== c.after);
-  if (real.length === 0) {
-    io.out(`${changes.length === 0 ? tx('No files to change.') : tx('Nothing to change: everything is already up to date.')}\n`);
-    return false;
-  }
-  io.out(`${describe(real).join('\n')}\n`);
-  if (opts.dryRun) {
-    io.out(`${tx('Dry run: nothing was written.')}\n`);
-    return false;
-  }
-  if (!opts.yes) {
-    if (!io.prompter.isInteractive()) {
-      throw new PbError('NON_INTERACTIVE', tx('these changes edit files you own; confirm in an interactive terminal or pass --yes. Nothing was written.'));
-    }
-    const answer = await io.prompter.ask(`${tx('Apply {n} change(s)? [y/N]', { n: real.length })} `);
-    if (!new RegExp(`^(y(es)?|${tx('y(es)?')})$`, 'i').test(answer.trim())) {
-      io.out(`${tx('Cancelled: nothing was written.')}\n`);
-      return false;
-    }
-  }
+function describeSteps(plan: AgentPlan): string[] {
+  if (stepCount(plan) === 0) return [];
+  return [
+    `--- ${tx('Claude Code: MCP servers for this folder only ({file})', { file: claudeConfigFile() })}`,
+    ...plan.claude!.add.map((s) => `+ projectbrain: ${s.path}`),
+    ...plan.claude!.remove.map((path) => `- projectbrain: ${path}`),
+    '',
+  ];
+}
+
+/** Carries out a plan the person agreed to. False when Claude Code refused a registration. */
+export function carryOut(io: Io, plan: AgentPlan, root: string): boolean {
+  const real = plan.changes.filter((c) => c.before !== c.after);
   for (const c of real) {
     const p = join(root, c.path);
     if (c.after === null) rmSync(p, { force: true });
@@ -130,13 +156,84 @@ async function applyChanges(io: Io, changes: Change[], opts: AgentsOptions, root
       writeFileSync(p, c.after);
     }
   }
-  io.out(`${tx('Updated {files}.', { files: real.map((c) => c.path).join(', ') })}\n`);
-  return true;
+  if (real.length > 0) io.out(`${tx('Updated {files}.', { files: real.map((c) => c.path).join(', ') })}\n`);
+  if (plan.claude === null) return true;
+
+  const { command, add, remove } = plan.claude;
+  const failed: string[] = [];
+  const report = (path: string, r: { ok: boolean; output: string }, done: string) => {
+    if (r.ok) io.out(`${done}\n`);
+    else {
+      failed.push(path);
+      io.err(`${tx('Claude Code did not do it for "{path}": {reason}', { path, reason: r.output.split(/\r?\n/)[0] || '-' })}\n`);
+    }
+  };
+  for (const { path, replace } of add) {
+    if (replace) command.unregister(path);
+    report(path, command.register(path, CLI_BIN, customHome()), tx('Registered with Claude Code for "{path}".', { path }));
+  }
+  for (const path of remove) report(path, command.unregister(path), tx('Removed from Claude Code for "{path}".', { path }));
+  for (const { path } of add) if (failed.includes(path)) io.err(`${registerFromText(path).join('\n')}\n`);
+  return failed.length === 0;
 }
 
-function registrationText(ctx: ProjectContext, agents: AgentName[], installed = false): string {
-  const shown = installed ? agents.filter((a) => a !== 'codex') : agents;
-  if (shown.length === 0) return '';
+async function applyPlan(io: Io, plan: AgentPlan, opts: AgentsOptions, root: string): Promise<'done' | 'failed' | 'nothing' | 'declined'> {
+  const real = plan.changes.filter((c) => c.before !== c.after);
+  const total = real.length + stepCount(plan);
+  if (total === 0) {
+    io.out(`${plan.changes.length === 0 && plan.claude === null ? tx('No files to change.') : tx('Nothing to change: everything is already up to date.')}\n`);
+    return 'nothing';
+  }
+  io.out(`${[...describe(real), ...describeSteps(plan)].join('\n')}\n`);
+  if (opts.dryRun) {
+    io.out(`${tx('Dry run: nothing was written.')}\n`);
+    return 'nothing';
+  }
+  if (!opts.yes) {
+    if (!io.prompter.isInteractive()) {
+      throw new PbError('NON_INTERACTIVE', tx('these changes edit files you own; confirm in an interactive terminal or pass --yes. Nothing was written.'));
+    }
+    if (!(await askYesNo(io, tx('Apply {n} change(s)? [y/N]', { n: total }), false))) {
+      io.out(`${tx('Cancelled: nothing was written.')}\n`);
+      return 'declined';
+    }
+  }
+  return carryOut(io, plan, root) ? 'done' : 'failed';
+}
+
+export interface InstallChoice {
+  agents: AgentName[];
+  hook: boolean;
+  instructions: boolean;
+}
+
+/** What `agents install` and `setup` would change for these agents. Reads only. */
+export function planInstall(io: Io, ctx: ProjectContext, { agents, hook, instructions }: InstallChoice): AgentPlan {
+  const changes: Change[] = instructions
+    ? agents.map((a) => {
+        const before = read(ctx.root, INSTRUCTION_FILES[a]);
+        return { path: INSTRUCTION_FILES[a], before, after: upsertSection(before, instructionSection(ctx.projectName)) };
+      })
+    : [];
+  if (agents.includes('codex')) {
+    const before = read(ctx.root, CODEX_CONFIG);
+    changes.push({ path: CODEX_CONFIG, before, after: upsertCodexConfig(before, codexServerBlock(CLI_BIN, ctx.root, customHome())) });
+  }
+  const json = (path: string, change: (settings: unknown) => unknown) => {
+    const { text, json: settings } = readSettings(ctx.root, path);
+    const after = change(settings);
+    // A file that already says so keeps its own formatting.
+    changes.push({ path, before: text, after: text !== null && isDeepStrictEqual(after, settings) ? text : `${JSON.stringify(after, null, 2)}\n` });
+  };
+  if (agents.includes('gemini')) json(GEMINI_CONFIG, (s) => addGeminiServer(s, CLI_BIN, ctx.root, customHome()));
+  if (hook) json(CLAUDE_LOCAL_SETTINGS, (s) => addSessionHook(s, hookCommand(CLI_BIN)));
+  return { changes, claude: agents.includes('claude') ? claudeStep(io, ctx.root) : null };
+}
+
+/** For Claude Code when its program was not found: the command, for the person to run. */
+export const registerByHand = (ctx: ProjectContext): string => registrationText(ctx, ['claude']);
+
+function registrationText(ctx: ProjectContext, shown: AgentName[]): string {
   return [
     '',
     tx('Register the MCP server for project "{name}" (only for this repository, so agents in other projects do not see it):', { name: ctx.projectName }),
@@ -187,11 +284,11 @@ function copyChecks(root: string): CopyCheck[] {
   return out;
 }
 
-function formatAgentsDoctor(r: ClaudeRegistrationReport, file: string, copies: CopyCheck[]): string {
+function formatAgentsDoctor(r: ClaudeRegistrationReport, file: string, copies: CopyCheck[], commands: boolean): string {
   const out = [`Claude Code (${file})`];
   for (const f of r.findings) {
     out.push(`  ${f.level === 'ok' ? 'OK  ' : 'WARN'}  ${translateText(f.message)}`);
-    if (f.registerFrom !== undefined) out.push(...registerFromText(f.registerFrom, f.replace === true).map((l) => `        ${l}`));
+    if (commands && f.registerFrom !== undefined) out.push(...registerFromText(f.registerFrom, f.replace === true).map((l) => `        ${l}`));
   }
   if (copies.length > 0) {
     out.push('', tx('This repository'));
@@ -204,19 +301,19 @@ function formatAgentsDoctor(r: ClaudeRegistrationReport, file: string, copies: C
       }
     }
   }
-  if (r.findings.some((f) => f.registerFrom !== undefined)) out.push('', tx('Claude Code loads MCP servers when a session starts: start a new session after the fix.'));
+  if (commands && r.findings.some((f) => f.registerFrom !== undefined)) out.push('', tx('Claude Code loads MCP servers when a session starts: start a new session after the fix.'));
   return `${out.join('\n')}\n`;
 }
 
-export function registerAgentCommands(program: Command, io: Io): void {
+export function registerAgentCommands(program: Command, io: Io, setExitCode: (code: number) => void): void {
   const agents = program.command('agents').description('connect coding agents to ProjectBrain (opt-in; edits files only after confirmation)');
 
   agents
     .command('install')
-    .description('add a ProjectBrain section to CLAUDE.md / AGENTS.md / GEMINI.md, the Codex project server, optionally a Claude Code SessionStart hook')
-    .option('--claude', 'Claude Code (CLAUDE.md)')
+    .description('register the ProjectBrain server with your agents for this repository; add a section to CLAUDE.md / AGENTS.md / GEMINI.md, optionally a Claude Code SessionStart hook')
+    .option('--claude', 'Claude Code (CLAUDE.md and the server, added with "claude mcp add")')
     .option('--codex', `Codex (AGENTS.md and [mcp_servers.projectbrain] in ${CODEX_CONFIG})`)
-    .option('--gemini', 'Gemini CLI (GEMINI.md)')
+    .option('--gemini', `Gemini CLI (GEMINI.md and the server in ${GEMINI_CONFIG})`)
     .option('--hook', `with --claude: add a SessionStart hook to ${CLAUDE_LOCAL_SETTINGS} (personal, not committed)`)
     .option('--no-instructions', 'leave CLAUDE.md, AGENTS.md and GEMINI.md untouched; agents then learn about ProjectBrain from the MCP server itself (and the hook)')
     .option('--dry-run', 'show the changes without writing')
@@ -227,20 +324,7 @@ export function registerAgentCommands(program: Command, io: Io): void {
         assertLastingInstall(CLI_BIN);
         if (opts.hook && !chosen.includes('claude')) throw new PbError('VALIDATION', tx('--hook works only together with --claude'));
         const instructions = opts.instructions !== false;
-        const changes: Change[] = instructions
-          ? chosen.map((a) => {
-              const before = read(ctx.root, INSTRUCTION_FILES[a]);
-              return { path: INSTRUCTION_FILES[a], before, after: upsertSection(before, instructionSection(ctx.projectName)) };
-            })
-          : [];
-        if (chosen.includes('codex')) {
-          const before = read(ctx.root, CODEX_CONFIG);
-          changes.push({ path: CODEX_CONFIG, before, after: upsertCodexConfig(before, codexServerBlock(CLI_BIN, ctx.root, customHome())) });
-        }
-        if (opts.hook) {
-          const { text, json } = readSettings(ctx.root);
-          changes.push({ path: CLAUDE_LOCAL_SETTINGS, before: text, after: `${JSON.stringify(addSessionHook(json, hookCommand(CLI_BIN)), null, 2)}\n` });
-        }
+        const plan = planInstall(io, ctx, { agents: chosen, hook: opts.hook ?? false, instructions });
         if (!instructions) {
           const left = chosen.map((a) => INSTRUCTION_FILES[a]).filter((f) => /projectbrain:start/.test(read(ctx.root, f) ?? ''));
           const still = left.length === 0 ? '' : left.length === 1
@@ -248,21 +332,26 @@ export function registerAgentCommands(program: Command, io: Io): void {
             : tx('{files} still hold a ProjectBrain section from an earlier install; "agents uninstall" removes it.', { files: left.join(', ') });
           io.out(`${tx('Instruction files are left untouched (--no-instructions).')}${still ? ` ${still}` : ''}\n`);
         }
-        const applied = await applyChanges(io, changes, opts, ctx.root);
-        if (applied) recordIntegration(ctx, 'cli:user', { action: 'install', agents: chosen, hook: opts.hook ?? false, instructions });
+        const outcome = await applyPlan(io, plan, opts, ctx.root);
+        if (outcome === 'declined') return;
+        if (outcome === 'done' || outcome === 'failed') recordIntegration(ctx, 'cli:user', { action: 'install', agents: chosen, hook: opts.hook ?? false, instructions });
+        if (outcome === 'failed') setExitCode(EXIT.error);
         if (chosen.includes('codex')) {
           io.out(`\n${tx('Codex reads {file} only for trusted projects. It holds paths on this machine: keep it out of git if others use the repository.', { file: CODEX_CONFIG })}\n`);
         }
-        io.out(registrationText(ctx, chosen, true));
+        if (chosen.includes('gemini')) {
+          io.out(`\n${tx('Gemini CLI reads {file} only for trusted folders. It holds paths on this machine: keep it out of git if others use the repository.', { file: GEMINI_CONFIG })}\n`);
+        }
+        if (chosen.includes('claude')) io.out(plan.claude === null ? registerByHand(ctx) : outcome === 'done' ? `\n${tx('Agents load MCP servers when a session starts: open a new session in this folder.')}\n` : '');
       }),
     );
 
   agents
     .command('uninstall')
-    .description('remove exactly the sections and hooks that "agents install" added')
-    .option('--claude', 'Claude Code (CLAUDE.md and the SessionStart hook)')
+    .description('remove exactly what "agents install" added')
+    .option('--claude', 'Claude Code (CLAUDE.md, the SessionStart hook and the server)')
     .option('--codex', `Codex (AGENTS.md and the server in ${CODEX_CONFIG})`)
-    .option('--gemini', 'Gemini CLI (GEMINI.md)')
+    .option('--gemini', `Gemini CLI (GEMINI.md and the server in ${GEMINI_CONFIG})`)
     .option('--dry-run', 'show the changes without writing')
     .option('--yes', 'apply without asking')
     .action((opts: AgentsOptions) =>
@@ -287,26 +376,44 @@ export function registerAgentCommands(program: Command, io: Io): void {
             if (removed > 0) changes.push({ path: CLAUDE_LOCAL_SETTINGS, before: text, after: `${JSON.stringify(settings, null, 2)}\n` });
           }
         }
-        const applied = await applyChanges(io, changes, opts, ctx.root);
-        if (applied) recordIntegration(ctx, 'cli:user', { action: 'uninstall', agents: chosen });
-        io.out(`${tx('Other MCP registrations, if you added them, are removed with each agent\'s own command (e.g. "claude mcp remove projectbrain" in this repository).')}\n`);
+        if (chosen.includes('gemini')) {
+          const { text, json } = readSettings(ctx.root, GEMINI_CONFIG);
+          const { settings, removed } = removeGeminiServer(json);
+          if (removed) changes.push({ path: GEMINI_CONFIG, before: text, after: Object.keys(settings).length === 0 ? null : `${JSON.stringify(settings, null, 2)}\n` });
+        }
+        const step = chosen.includes('claude') ? claudeStep(io, ctx.root) : null;
+        const config = readClaudeConfig(claudeConfigFile());
+        const claude = step === null ? null : { ...step, add: [], remove: config.ok ? claudeRegistrations(config.json, ctx.root) : [] };
+        const outcome = await applyPlan(io, { changes, claude }, opts, ctx.root);
+        if (outcome === 'done' || outcome === 'failed') recordIntegration(ctx, 'cli:user', { action: 'uninstall', agents: chosen });
+        if (outcome === 'failed') setExitCode(EXIT.error);
+        if (chosen.includes('claude') && claude === null) io.out(`${tx('Claude Code\'s program was not found, so its registration stays. Remove it in this repository with: claude mcp remove --scope local projectbrain')}\n`);
       }),
     );
 
   agents
     .command('doctor')
-    .description("check, read-only, that Claude Code loads the ProjectBrain server in this repository (reads Claude Code's ~/.claude.json)")
+    .description("check that Claude Code loads the ProjectBrain server in this repository (reads Claude Code's ~/.claude.json); in a terminal it offers to fix what it finds")
     .option('--claude-config <file>', "Claude Code's settings file (default: ~/.claude.json, or .claude.json in CLAUDE_CONFIG_DIR)")
     .option('--json', 'machine-readable output')
     .action((opts: { claudeConfig?: string; json?: boolean }) =>
-      withProject(io, (ctx) => {
+      withProject(io, async (ctx) => {
         const file = opts.claudeConfig ? resolveFrom(io, opts.claudeConfig) : claudeConfigFile();
         const loaded = readJson(file);
-        const report = loaded.ok
-          ? checkClaudeRegistration(loaded.json, ctx.root, CLI_BIN)
-          : { entries: [], userScope: false, findings: [{ level: 'warn' as const, message: loaded.message }] };
+        const check = (r: ReturnType<typeof readJson>) =>
+          r.ok ? checkClaudeRegistration(r.json, ctx.root, CLI_BIN) : { entries: [], userScope: false, findings: [{ level: 'warn' as const, message: r.message }] };
+        const report = check(loaded);
         const copies = copyChecks(ctx.root);
-        emit(io, opts.json, { file, ...report, copies }, (r) => formatAgentsDoctor(r, file, copies));
+        // Only a person at a terminal is asked, and only about the file Claude Code really uses.
+        const canFix = !opts.json && opts.claudeConfig === undefined && io.prompter.isInteractive() && report.findings.some((f) => f.registerFrom !== undefined);
+        const step = canFix ? claudeStep(io, ctx.root) : null;
+        emit(io, opts.json, { file, ...report, copies }, (r) => formatAgentsDoctor(r, file, copies, step === null));
+        if (step === null) return;
+        assertLastingInstall(CLI_BIN);
+        io.out('\n');
+        if (!(await askYesNo(io, tx('Register ProjectBrain with Claude Code for this folder now? [Y/n]'), true))) return;
+        if (!carryOut(io, { changes: [], claude: step }, ctx.root)) setExitCode(EXIT.error);
+        else io.out(`\n${tx('Agents load MCP servers when a session starts: open a new session in this folder.')}\n`);
       }),
     );
 

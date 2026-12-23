@@ -304,7 +304,7 @@ describe('read-only dashboard', () => {
     const projects: Record<string, unknown> = { [spelled]: { mcpServers: { projectbrain: { args: ['x', 'mcp', '--root', spelled] } } } };
     if (caseInsensitive) projects[other] = { mcpServers: {} };
     writeFileSync(claudeConfig, JSON.stringify({ projects }));
-    const wiz = await startUiServer({ port: 0, home, claudeConfig, cliBin: '/opt/pb/bin.js' });
+    const wiz = await startUiServer({ port: 0, home, claudeConfig });
     try {
       const at = async (q: string) => (await get(wiz.port, `/p/${uid}?${q}`)).body;
       const dialog = (b: string) => b.slice(b.indexOf('<dialog class="alert wizard"'), b.indexOf('</dialog>') + 9);
@@ -328,7 +328,7 @@ describe('read-only dashboard', () => {
       expect(b).toContain('not yet');
       expect(b).toContain(`href="/p/${uid}?connect=3&amp;sel=1&amp;claude=1&amp;codex=1&amp;hook=1"`);
       expect(dialog(await at('connect=2&sel=1&claude=1&docs=1'))).toContain('agents install --claude</pre>');
-      expect(dialog(await at('connect=2&sel=1&claude=1'))).toContain('nothing to install');
+      expect(dialog(await at('connect=2&sel=1&claude=1'))).toContain('agents install --claude --no-instructions</pre>');
       writeFiles(root, { '.claude/settings.local.json': JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: 'command', command: hookCommand('/opt/pb/bin.js') }] }] } }) });
       expect(dialog(await at('connect=2&sel=1&claude=1&hook=1'))).toContain('<li class="ok">');
 
@@ -337,11 +337,13 @@ describe('read-only dashboard', () => {
       expect(b).toContain(`Sessions opened as &quot;${spelled}&quot; load ProjectBrain.`);
       if (caseInsensitive) {
         expect(b).toContain(`Sessions opened as &quot;${other}&quot; get no ProjectBrain tools yet.`);
-        expect(b).toContain(`claude mcp add --transport stdio --scope local projectbrain -- node &quot;/opt/pb/bin.js&quot; mcp --root &quot;${other}&quot;`);
+        // One short command that offers to register it, instead of a line to copy per spelling.
+        expect(b).toContain('<pre>projectbrain -p shop agents doctor</pre>');
       } else {
         expect(b).not.toContain('get no ProjectBrain tools yet.');
+        expect(b).not.toContain('agents doctor</pre>');
       }
-      expect(b).not.toContain(`--root &quot;${spelled}&quot;`);
+      expect(b).not.toContain('claude mcp add');
 
       // Step 4: waits for the first call, then says who connected.
       b = dialog(await at('connect=4&sel=1&claude=1'));

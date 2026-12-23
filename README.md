@@ -7,6 +7,8 @@
 
 **Shared, local project memory for AI coding agents.** ProjectBrain keeps what your agents need to know about a repository (its rules, decisions, tasks, open questions and handoff notes) in one place on your machine. Claude Code, Codex, Gemini CLI and other MCP clients read it at the start of every session and write back what they did. Nothing they propose takes effect until you approve it.
 
+Built with [Claude Code](https://claude.com/product/claude-code).
+
 ![The ProjectBrain dashboard: what waits for you, the work in progress and the agents on it](docs/screenshots/overview.png)
 
 [Install](#install) · [Quick start](#quick-start) · [Who is it for, and what does it do?](#who-is-it-for-and-what-does-it-do) · [What you can count on](#what-you-can-count-on) · [How it works](#how-it-works) · [The dashboard](#the-dashboard) · [Command guide](#command-guide) · [Safety and privacy](#safety-and-privacy) · [Development](#development) · [License](#license)

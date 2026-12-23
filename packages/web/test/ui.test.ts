@@ -1140,18 +1140,21 @@ describe('approving in the dashboard', () => {
       }
     };
     const q1 = () => question((c) => getQuestion(c, 1));
-    const questions = async (cookie?: string) => (await send(ui.port, `/p/${uid}/questions`, cookie ? { headers: { cookie } } : {})).body;
+    const deck = async (cookie?: string, query = 'card=first') => (await send(ui.port, `/p/${uid}/questions?${query}`, cookie ? { headers: { cookie } } : {})).body;
     const reply = (cookie: string | null, fields: Array<[string, string]>, origin = `http://127.0.0.1:${ui.port}`) =>
       send(ui.port, `/p/${uid}/questions`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', origin, ...(cookie ? { cookie } : {}) }, body: new URLSearchParams(fields).toString() });
     beforeEach(() => question((c) => addQuestion(c, { text: 'Which <bank>?', blocking: true }, 'agent:claude-code')));
 
     it('sends the answer to the agents and shows when one has read it', async () => {
       const cookie = await signIn();
-      const body = await questions(cookie);
+      const body = await deck(cookie);
       expect(body).toContain('claude-code gets it at once if it is waiting');
       const r = await reply(cookie, [['challenge', challengeOf(body)], ['ref', 'Q-1'], ['answer', ' Bank A\r\nfrom January ']]);
       expect(r.status).toBe(303);
-      expect(location(r)).toBe(`/p/${uid}/questions/Q-1?sent=1`);
+      expect(location(r)).toBe(`/p/${uid}/questions?card=done&way=next&saved=Q-1`);
+      const done = await deck(cookie, 'card=done&way=next&saved=Q-1');
+      expect(done).toContain('No question is waiting for an answer.');
+      expect(done).not.toContain('<textarea');
       expect(q1()).toMatchObject({ status: 'answered', answer: 'Bank A\nfrom January', answeredBy: 'ui:user' });
       const own = async (sent = '') => (await send(ui.port, `/p/${uid}/questions/Q-1${sent}`, { headers: { cookie } })).body;
       expect(await own()).toContain('Sent. Agents get it with their next ProjectBrain call.');
@@ -1163,20 +1166,83 @@ describe('approving in the dashboard', () => {
       expect(await own('?sent=2')).not.toContain('http-equiv="refresh"');
     });
 
-    it('also works on the overview, and the page waits with its live refresh', async () => {
+    it('opens from the overview, the list and the question; only the deck has the form and waits with its live refresh', async () => {
+      const cookie = `${await signIn()}; pb_live=1`;
+      for (const path of ['', '/questions', '/questions/Q-1']) {
+        const { body } = await send(ui.port, `/p/${uid}${path}`, { headers: { cookie } });
+        expect(body, path).toContain(`<a class="button primary" href="/p/${uid}/questions?card=Q-1">Answer</a>`);
+        expect(body, path).not.toMatch(/<textarea|name="answer"/);
+        if (path !== '') expect(body, path).toContain('<script src="/live.js"');
+      }
+      const open = await deck(cookie, 'card=Q-1');
+      expect(open).toContain('<textarea');
+      expect(open).not.toMatch(/<script|http-equiv="refresh"/);
+      expect(open).toContain('<a class="live held"');
+    });
+
+    it('goes from card to card: saving, skipping and the arrows, and keeps what was typed', async () => {
+      question((c) => {
+        addQuestion(c, { text: 'Which <color>?' }, 'agent:codex');
+        addQuestion(c, { text: 'Which name?' }, 'agent:codex');
+      });
       const cookie = await signIn();
-      const overview = (await send(ui.port, `/p/${uid}`, { headers: { cookie } })).body;
-      const card = overview.slice(overview.indexOf('<article class="ask'));
-      expect((await reply(cookie, [['challenge', challengeOf(card)], ['ref', 'Q-1'], ['answer', 'Bank A']])).status).toBe(303);
-      expect(q1().status).toBe('answered');
-      expect((await send(ui.port, `/p/${uid}/questions`, { headers: { cookie: `${cookie}; pb_live=1` } })).body).not.toMatch(/<script|http-equiv="refresh"/);
+      const cardOf = (body: string) => /id="deck-form".*?name="ref" value="(Q-\d+)"/s.exec(body)?.[1];
+      const typed = (body: string) => /<textarea[^>]*>([^<]*)<\/textarea>/.exec(body)?.[1];
+      const at = async (r: { headers: Record<string, unknown> }) => (await send(ui.port, String(r.headers.location), { headers: { cookie } })).body;
+      const act = async (body: string, answer: string, go?: string) =>
+        at(await reply(cookie, [['challenge', challengeOf(body)], ['ref', cardOf(body)!], ['answer', answer], ...(go ? [['go', go] as [string, string]] : [])]));
+      // The question that holds up work first, then the newest.
+      let body = await deck(cookie);
+      expect([cardOf(body), body.includes('Question 1 of 3')]).toEqual(['Q-1', true]);
+      body = await act(body, 'Bank <A>', 'next');
+      expect([cardOf(body), typed(body)]).toEqual(['Q-3', '']);
+      body = await act(body, '', 'prev');
+      expect([cardOf(body), typed(body)]).toEqual(['Q-1', 'Bank &lt;A&gt;']);
+      // Round the end in both directions.
+      body = await act(body, 'Bank <A>', 'prev');
+      expect(cardOf(body)).toBe('Q-2');
+      expect(question((c) => [1, 2, 3].map((n) => getQuestion(c, n).status))).toEqual(['open', 'open', 'open']);
+      body = await act(body, 'Red');
+      expect(question((c) => getQuestion(c, 2))).toMatchObject({ status: 'answered', answer: 'Red' });
+      expect([cardOf(body), typed(body), body.includes('Q-2 is saved.')]).toEqual(['Q-1', 'Bank &lt;A&gt;', true]);
+      expect(location(await reply(cookie, [['ref', 'Q-1'], ['answer', 'Bank B'], ['go', 'close']]))).toBe(`/p/${uid}/questions`);
+      expect(typed(await deck(cookie, 'card=Q-1'))).toBe('Bank B');
+      // With one question left there is nowhere else to go.
+      body = await act(await deck(cookie, 'card=Q-3'), 'Ada');
+      expect(cardOf(body)).toBe('Q-1');
+      expect(body).not.toMatch(/value="(next|prev)"/);
+      expect(q1().status).toBe('open');
+    });
+
+    it('keeps the text when an answer does not go through, for this session only', async () => {
+      const cookie = await signIn();
+      const r = await reply(cookie, [['challenge', 'used-up'], ['ref', 'Q-1'], ['answer', 'A long answer']]);
+      expect(location(r)).toContain('open too long');
+      const body = (await send(ui.port, String(r.headers.location), { headers: { cookie } })).body;
+      expect(body).toContain('>A long answer</textarea>');
+      expect(body).toContain('role="alert"');
+      expect(await deck()).not.toContain('A long answer');
+      // The longest answer, in letters that a form sends as nine bytes each.
+      expect(location(await reply(cookie, [['challenge', challengeOf(body)], ['ref', 'Q-1'], ['answer', '\u20ac'.repeat(5000)]]))).toContain('saved=Q-1');
+      expect(q1().answer).toHaveLength(5000);
+    });
+
+    it('takes neither an arrow nor a draft from another site or an unknown person', async () => {
+      const cookie = await signIn();
+      const move: Array<[string, string]> = [['ref', 'Q-1'], ['answer', 'planted'], ['go', 'next']];
+      expect((await reply(null, move)).status).toBe(403);
+      expect((await reply(cookie, move, 'https://evil.example')).status).toBe(403);
+      expect(await deck(cookie)).not.toContain('planted');
+      const odd = await deck(cookie, `card=${encodeURIComponent('<b>')}&way=%22x&saved=%3Cb%3E`);
+      expect(odd).toContain('<textarea');
+      expect(odd).not.toMatch(/<b>|deck-saved"/);
     });
 
     it('is for the signed-in person only, on this dashboard, with a form used once', async () => {
-      expect(await questions()).not.toContain('<textarea');
-      expect(await questions()).toContain('questions answer Q-1');
+      expect(await deck()).not.toContain('<textarea');
+      expect(await deck()).toContain('questions answer Q-1');
       const cookie = await signIn();
-      const token = challengeOf(await questions(cookie));
+      const token = challengeOf(await deck(cookie));
       const fields: Array<[string, string]> = [['challenge', token], ['ref', 'Q-1'], ['answer', 'x']];
       expect((await reply(null, fields)).status).toBe(403);
       expect((await reply(cookie, fields, 'https://evil.example')).status).toBe(403);
@@ -1184,18 +1250,18 @@ describe('approving in the dashboard', () => {
       // An empty answer and a question the form did not show change nothing, and each uses the form up.
       expect(location(await reply(cookie, [['challenge', token], ['ref', 'Q-1'], ['answer', ' \n ']]))).toContain('The answer was empty');
       expect(location(await reply(cookie, fields))).toContain('open too long');
-      expect(location(await reply(cookie, [['challenge', challengeOf(await questions(cookie))], ['ref', 'Q-2'], ['answer', 'x']]))).toContain('open too long');
+      expect(location(await reply(cookie, [['challenge', challengeOf(await deck(cookie))], ['ref', 'Q-2'], ['answer', 'x']]))).toContain('open too long');
       expect(q1().status).toBe('open');
       // A form token for approvals does not answer questions, and the other way round.
       expect(location(await reply(cookie, [['challenge', challengeOf(await page(cookie))], ['ref', 'Q-1'], ['answer', 'x']]))).toContain('open too long');
-      expect(location(await post(cookie, [['challenge', challengeOf(await questions(cookie))], ['approve', 'A-1']]))).toContain('failed=');
+      expect(location(await post(cookie, [['challenge', challengeOf(await deck(cookie))], ['approve', 'A-1']]))).toContain('failed=');
       expect(q1().status).toBe('open');
       expect(decision('D-1').status).toBe('pending');
     });
 
     it('does not answer a question that somebody answered in the meantime', async () => {
       const cookie = await signIn();
-      const token = challengeOf(await questions(cookie));
+      const token = challengeOf(await deck(cookie));
       question((c) => answerQuestion(c, 1, { answer: 'Bank B' }, getQuestion(c, 1).version, 'cli:user'));
       expect(location(await reply(cookie, [['challenge', token], ['ref', 'Q-1'], ['answer', 'Bank A']]))).toContain('Q-1 changed after you opened the page');
       expect(q1().answer).toBe('Bank B');
@@ -1227,7 +1293,7 @@ describe('approving in the dashboard', () => {
     expect(live).toContain('<a class="live on"');
     expect(live).not.toMatch(/method="post"|name="challenge"/);
     expect(live).toContain(`<a class="button primary" href="/p/${uid}/approvals">Open approvals</a>`);
-    expect(live).toContain(`href="/p/${uid}/questions#Q-1">Answer 1 question</a>`);
+    expect(live).toContain(`href="/p/${uid}/questions?card=Q-1">Answer</a>`);
     // With Live off the forms are on the overview, as before.
     const still = (await send(ui.port, `/p/${uid}`, { headers: { cookie } })).body;
     expect(still).toContain('name="challenge"');

@@ -100,14 +100,14 @@ It is not a coding agent. It is the notebook your agents share, with you as the 
 | **Tasks.** One lane per status. Each card shows its phase, which acceptance criteria have evidence and which agent is on it, with a live "Working now" marker. | **Task page.** Criteria with the evidence that covers them, the agent's handoff notes and whether the task is ready to finish. |
 | ![Approvals waiting for a person, and the history of decided ones](docs/screenshots/review.png) | ![Token use: what ProjectBrain gave agents and the files it saved them from opening](docs/screenshots/token-use.png) |
 | **Approvals.** Decisions, rules, reviews and imported plans proposed by agents, waiting for you, with the history of what was decided. | **Token use.** What ProjectBrain put into agent sessions, and an estimate of the files it saved them from opening. |
-| ![Two questions from agents, each with a box to answer it](docs/screenshots/questions.png) | ![The overview in the dark theme](docs/screenshots/overview-dark.png) |
-| **Questions.** What an agent could not decide without you. Write the answer there; the page shows who has read it. | **Dark theme.** The same dashboard, following your system or your choice. |
+| ![A question from an agent as a card with a box to answer it, the next cards under it](docs/screenshots/questions.png) | ![The overview in the dark theme](docs/screenshots/overview-dark.png) |
+| **Questions.** What an agent could not decide without you, one card at a time: answer, save, next, or skip it for now. | **Dark theme.** The same dashboard, following your system or your choice. |
 
 The dashboard comes in light and dark themes, in seven colors and in ten languages: English, Turkish, Spanish, Brazilian Portuguese, German, French, Russian, Simplified Chinese, Japanese and Korean. It follows your browser's language until you choose one under Settings, or for every browser with `projectbrain config set language de`; `theme dark` and `color petrol` work the same way. The terminal speaks English and Turkish. The eight newer languages were translated with AI and not yet checked by native speakers; corrections are welcome in [`packages/web/src/i18n/`](packages/web/src/i18n/).
 
 **The brain** on the overview is drawn from the project's own records: one light is one decision, rule, task, memory entry or note, each kind in its own part, and what waits for you is the yellow stem. A new project starts dark and fills up as agents work.
 
-**Answering an agent.** Write your answer on the Questions page. An agent that waits for it (`pb_question` with `wait`) gets it at once; any other agent gets it with its next ProjectBrain call, and the page shows who has read it. ProjectBrain cannot wake an agent session that is idle.
+**Answering an agent.** Open questions come as a deck of cards: write your answer and save, and the next card is there. Skip what you cannot answer yet, or go back and forth with the arrows; what you typed stays on its card until you send it or the dashboard stops. An agent that waits for it (`pb_question` with `wait`) gets it at once; any other agent gets it with its next ProjectBrain call, and the page shows who has read it. ProjectBrain cannot wake an agent session that is idle.
 
 With the **Live** button on, a page updates itself the moment an agent changes something. Only what changed is replaced, so the page stays where you are reading; new cards gather on the board in front of you. It waits while you decide or answer something.
 

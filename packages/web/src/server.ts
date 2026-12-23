@@ -61,6 +61,9 @@ import {
   parseConnect,
   parseSection,
   type ConnectEnv,
+  cardBeside,
+  openQuestions,
+  questionDeck,
   questionPage,
   questionsPage,
   rulePage,
@@ -202,7 +205,12 @@ export function nextVisit(value: string | null, now: number): { since: string | 
 }
 const PREF_MAX_AGE = 365 * 24 * 3600;
 const CHALLENGE_TTL_MS = 10 * 60 * 1000;
-const MAX_BODY = 8 * 1024;
+const QUESTION_REF = /^Q-\d{1,9}$/;
+/** As long as an answer may be, and how many unsent ones are kept. */
+const MAX_DRAFT = 5000;
+const MAX_DRAFTS = 200;
+/** Room for the longest answer (5000 characters) as a form sends it: up to 9 bytes for one character. */
+const MAX_BODY = 64 * 1024;
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 const secret = (bytes = 32) => randomBytes(bytes).toString('base64url');
@@ -333,6 +341,15 @@ export function createUiServer(opts: UiOptions = {}): Server {
   const headers = securityHeaders(approvals !== undefined);
   const sessions = new Set<string>();
   const challenges = new Map<string, Challenge>();
+  /** Answers typed and not sent, by session, project and question: a person can leave a card and come back. In memory only. */
+  const drafts = new Map<string, string>();
+  const draftKey = (session: string | null, uid: string, ref: string): string => `${session} ${uid} ${ref}`;
+  function keepDraft(key: string, text: string): void {
+    drafts.delete(key);
+    if (text.trim() !== '') drafts.set(key, text.slice(0, MAX_DRAFT));
+    // The oldest ones go first, so a dashboard that runs for weeks does not collect them.
+    for (const old of drafts.keys()) if (drafts.size > MAX_DRAFTS) drafts.delete(old);
+  }
   let signInUsed = false;
   const live = liveChanges(home);
   const run = secret(6);
@@ -438,7 +455,7 @@ export function createUiServer(opts: UiOptions = {}): Server {
     const panel = panelFor(session);
     // An update would throw away a half-made selection or an open dialog, so live refresh waits;
     // and a page that decides something runs no script. A live overview links to the decisions instead.
-    const deciding = panel?.signedIn === true && (((p.pending ?? 0) > 0 && ((tab === '' && !prefs.live) || tab === 'approvals')) || tab === 'questions');
+    const deciding = panel?.signedIn === true && (((p.pending ?? 0) > 0 && ((tab === '' && !prefs.live) || tab === 'approvals')) || (tab === 'questions' && item === undefined && url.searchParams.has('card')));
     const look = tab === '' ? parseLook(url.searchParams.get('look')) : null;
     const naming = look === 'name' && panel?.signedIn === true;
     const connect = tab === '' ? parseConnect(url.searchParams) : null;
@@ -486,7 +503,14 @@ export function createUiServer(opts: UiOptions = {}): Server {
             }
             return questionPage(ctx, p, id, panel);
           }
-          return questionsPage(ctx, p, url.searchParams, panel, failed);
+          const way = url.searchParams.get('way');
+          return questionsPage(ctx, p, url.searchParams, panel, deciding && panel ? questionDeck(ctx, p, panel, {
+            card: url.searchParams.get('card') ?? '',
+            saved: QUESTION_REF.test(url.searchParams.get('saved') ?? '') ? url.searchParams.get('saved') : null,
+            failed,
+            way: way === 'next' || way === 'back' ? way : null,
+            draft: (ref) => drafts.get(draftKey(session, p.uid, ref)) ?? '',
+          }) : undefined);
         case 'notes':
           return item === undefined ? notesPage(ctx, p, url.searchParams) : notePage(ctx, p, parseRef(item, 'handoff').id);
         case 'journal':
@@ -587,35 +611,49 @@ export function createUiServer(opts: UiOptions = {}): Server {
   /**
    * POST /p/<uid>/questions from a signed-in session: the person's answer to one open question the
    * form showed. The question must still be the version that was shown, so an answer never lands on
-   * a question that was changed, answered or closed in between.
+   * a question that was changed, answered or closed in between. The arrows, Skip and Close of the
+   * deck send the same form with `go`: they answer nothing and only keep what was typed.
    */
   async function handleAnswer(req: IncomingMessage, res: ServerResponse, url: URL, port: number): Promise<void> {
     const posted = await signedForm(req, res, port);
     if (posted === null) return;
     const { session, form } = posted;
     const uid = url.pathname.split('/')[2] ?? '';
-    const back = `/p/${uid}/questions`;
+    const list = `/p/${uid}/questions`;
+    const deck = (card: string | null, more: Record<string, string> = {}) => redirect(res, `${list}?${Object.entries({ card: card ?? 'done', ...more }).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&')}`);
     useLanguage(preferences(req).language);
     const m = M().ask;
     const ref = form.get('ref') ?? '';
-    const fail = (message: string) => redirect(res, `${back}?failed=${encodeURIComponent(message)}`);
+    const fail = (message: string) => deck(QUESTION_REF.test(ref) ? ref : 'first', { failed: message });
     try {
       const shown = takeChallenge(form, session, uid)?.shown.get(ref);
-      if (shown === undefined) return fail(m.expired);
-      const answer = (form.get('answer') ?? '').replace(/\r\n/g, '\n').trim();
-      if (answer === '') return fail(m.empty);
       const project = listRegisteredProjects(home).find((p) => p.uid === uid && p.available);
       if (project === undefined) {
         refuse(res)(404, 'Unknown project.');
         return;
       }
-      withOpen(project.root, (ctx) => {
+      const answer = (form.get('answer') ?? '').replace(/\r\n/g, '\n').trim();
+      // Kept until it is sent, so nothing that goes wrong here costs the person their text.
+      const draft = draftKey(session, uid, ref);
+      if (QUESTION_REF.test(ref)) keepDraft(draft, answer);
+      const go = form.get('go');
+      if (go === 'close') return redirect(res, list);
+      if (go === 'next' || go === 'prev') {
+        const card = withOpen(project.root, (ctx) => cardBeside(openQuestions(ctx), ref, go === 'next' ? 1 : -1));
+        return deck(card ?? ref, { way: go === 'prev' ? 'back' : 'next' });
+      }
+      if (shown === undefined) return fail(m.expired);
+      if (answer === '') return fail(m.empty);
+      const next = withOpen(project.root, (ctx) => {
         if (ctx.uid !== uid) throw new Error('the project at this path changed');
         const id = parseRef(ref, 'question').id;
         if (getQuestion(ctx, id).status !== 'open') throw new PbError('VERSION_CONFLICT', m.changed(ref));
+        const beside = cardBeside(openQuestions(ctx), ref, 1);
         answerQuestion(ctx, id, { answer }, Number(shown), UI_ACTOR);
+        return beside;
       });
-      redirect(res, `${back}/${ref}?sent=1`);
+      drafts.delete(draft);
+      deck(next, { way: 'next', saved: ref });
     } catch (err) {
       fail(isPbError(err) && err.code === 'VERSION_CONFLICT' ? m.changed(ref) : isPbError(err) || err instanceof Error ? err.message : String(err));
     } finally {

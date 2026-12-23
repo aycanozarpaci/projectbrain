@@ -18,6 +18,7 @@ import {
   pageMemory,
   pageQuestions,
   pageRules,
+  PAGE_MAX,
   activityByDay,
   type EventView,
   type ProjectContext,
@@ -279,9 +280,10 @@ export const questionText = (text: string, phaseKey: string | null): string => (
 
 type PhaseChip = { key: string; ref: string; name: string } | undefined;
 
-/** What the question holds up or belongs to: its task and its phase, as links. */
-function questionLinks(ctx: ProjectContext, p: ProjectLink, q: QuestionView, phase: PhaseChip): Html {
+/** What the question holds up or belongs to: its task and its phase, as links (`aside`: in a new tab, to look something up while answering). */
+function questionLinks(ctx: ProjectContext, p: ProjectLink, q: QuestionView, phase: PhaseChip, aside = false): Html {
   const m = M().questions;
+  const tab = aside ? html` target="_blank" rel="noopener"` : '';
   let task: Html | '' = '';
   if (q.task) {
     let title = '';
@@ -290,32 +292,101 @@ function questionLinks(ctx: ProjectContext, p: ProjectLink, q: QuestionView, pha
     } catch {
       title = '';
     }
-    task = html`<span class="ask-link">${q.blocking && q.status === 'open' ? m.holds : m.about} <a class="chip" href="${taskHref(p, q.task)}">${q.task}${title ? ` ${title}` : ''}</a></span>`;
+    task = html`<span class="ask-link">${q.blocking && q.status === 'open' ? m.holds : m.about} <a class="chip" href="${taskHref(p, q.task)}"${tab}>${q.task}${title ? ` ${title}` : ''}</a></span>`;
   }
-  return html`${task}${phase ? html`<a class="chip" href="${page(p, 'phases')}/${phase.ref}">${phase.key} · ${phase.name}</a>` : ''}`;
+  return html`${task}${phase ? html`<a class="chip" href="${page(p, 'phases')}/${phase.ref}"${tab}>${phase.key} · ${phase.name}</a>` : ''}`;
 }
 
-/** One form token for all open questions of a page: each answer counts only for the version shown. */
-export function answerToken(p: ProjectLink, open: QuestionView[], panel: ApprovalPanel | undefined): string | null {
-  return panel?.signedIn === true && open.length > 0 ? panel.challenge(p, new Map(open.map((q) => [q.ref, String(q.version)]))) : null;
-}
+/** The deck at this question: one card at a time, with the place to answer it. */
+export const deckHref = (p: ProjectLink, card = 'first'): string => `${page(p, 'questions')}?card=${card}`;
 
-/** An open question: who asks, the question itself, what waits for it, and the place to answer it (`elsewhere`: a link to it). */
-export function askCard(ctx: ProjectContext, p: ProjectLink, q: QuestionView, phase: PhaseChip, token: string | null, elsewhere = false): Html {
+/** Who asks and what, the same on a page and in the deck. */
+const askHead = (p: ProjectLink, q: QuestionView, aside = false): Html =>
+  html`<header class="ask-head">${agentAvatar(q.createdBy)}<span><strong>${personName(q.createdBy)}</strong> ${M().questions.asks}</span><span class="muted">${time(q.createdAt)}</span><a class="${q.blocking ? 'turn' : 'ref'}" href="${page(p, 'questions')}/${q.ref}"${aside ? html` target="_blank" rel="noopener"` : ''}>${q.ref}</a></header>`;
+
+/** An open question: who asks, the question itself, what waits for it, and the way to answer it. */
+export function askCard(ctx: ProjectContext, p: ProjectLink, q: QuestionView, phase: PhaseChip, panel: ApprovalPanel | undefined): Html {
   const mm = M();
   const reply =
-    elsewhere
-      ? html`<div class="ask-answer"><a class="button primary" href="${page(p, 'questions')}#${q.ref}">${mm.hero.answer('1', true)}</a></div>`
-      : token === null
-      ? html`<div class="ask-answer"><span>${mm.questions.howToAnswer}</span><code>${cmd(p, `questions answer ${q.ref} "${mm.questions.yourAnswer}"`)}</code></div>`
-      : html`<form class="reply" method="post" action="${page(p, 'questions')}"><input type="hidden" name="challenge" value="${token}"><input type="hidden" name="ref" value="${q.ref}">
-<textarea name="answer" rows="3" maxlength="5000" required placeholder="${mm.ask.placeholder}" aria-label="${mm.ask.label(q.ref)}"></textarea>
-<div class="reply-foot"><span>${mm.ask.reaches(personName(q.createdBy))}</span><button>${mm.ask.send}${icon('send-horizontal')}</button></div></form>`;
+    panel?.signedIn === true
+      ? html`<div class="ask-answer"><a class="button primary" href="${deckHref(p, q.ref)}">${mm.deck.answer}</a></div>`
+      : html`<div class="ask-answer"><span>${mm.questions.howToAnswer}</span><code>${cmd(p, `questions answer ${q.ref} "${mm.questions.yourAnswer}"`)}</code></div>`;
   return html`<article class="ask${q.blocking ? ' blocking' : ''}" id="${q.ref}">
-<header class="ask-head">${agentAvatar(q.createdBy)}<span><strong>${personName(q.createdBy)}</strong> ${mm.questions.asks}</span><span class="muted">${time(q.createdAt)}</span><a class="${q.blocking ? 'turn' : 'ref'}" href="${page(p, 'questions')}/${q.ref}">${q.ref}</a></header>
+${askHead(p, q)}
 <div class="q-text">${questionText(q.text, phase?.key ?? null)}</div>
 <div class="q-meta">${questionLinks(ctx, p, q, phase)}</div>
 ${reply}</article>`;
+}
+
+/** Every open question in the order of the list, which is the order of the deck. */
+export function openQuestions(ctx: ProjectContext): QuestionView[] {
+  const out: QuestionView[] = [];
+  for (let n = 1, pages = 1; n <= pages; n++) {
+    const r = pageQuestions(ctx, { statuses: ['open'] }, { limit: PAGE_MAX, page: n });
+    out.push(...r.items);
+    pages = r.pages;
+  }
+  return out;
+}
+
+/** The card after (or before) this one; round the end, so a skipped question comes back. Null when it was the only one. */
+export function cardBeside(open: readonly QuestionView[], ref: string, step: 1 | -1): string | null {
+  const others = open.filter((q) => q.ref !== ref);
+  if (others.length === 0) return null;
+  const at = open.findIndex((q) => q.ref === ref);
+  return at === -1 ? others[0]!.ref : open[(at + step + open.length) % open.length]!.ref;
+}
+
+export interface DeckState {
+  /** The question to show; the first one when it is not open (any more). */
+  card: string;
+  /** The question answered just before. */
+  saved: string | null;
+  failed: string | null;
+  /** Which way the person just went, for the movement of the cards; null when the deck was opened. */
+  way: 'next' | 'back' | null;
+  /** What was typed for a question and not sent yet. */
+  draft: (ref: string) => string;
+}
+
+/** With so many cards or fewer, each has its mark above the deck. */
+const DECK_MARKS = 16;
+
+/**
+ * The open questions as a deck in the middle of the screen: one card, its answer box, and a way to
+ * the next one. Every way out is a button of the same form, so half an answer is kept on the server
+ * and is there when the card comes back; no script is needed.
+ */
+export function questionDeck(ctx: ProjectContext, p: ProjectLink, panel: ApprovalPanel, state: DeckState): Html {
+  const mm = M();
+  const m = mm.deck;
+  const open = openQuestions(ctx);
+  const saved = state.saved ? html`<p class="deck-saved" role="status">${icon('check')}<span>${m.saved(state.saved)}</span><a href="${page(p, 'questions')}/${state.saved}?sent=1">${m.see}</a></p>` : '';
+  const problem = state.failed ? html`<p class="deck-problem" role="alert">${state.failed}</p>` : '';
+  const frame = (top: Html | '', inner: Html): Html => html`<div class="scrim" aria-hidden="true"></div><dialog class="deck${state.way ? ' moved' : ''}${state.way === 'back' ? ' back' : ''}" open aria-modal="true" aria-labelledby="deck-title">${top}${inner}</dialog>`;
+  if (open.length === 0) {
+    return frame('', html`<div class="deck-table"><div class="deck-card done">${problem}${icon('check-check')}<h2 id="deck-title">${mm.questions.noneOpen}</h2><p>${state.saved ? mm.ask.sent : ''}</p>
+<div class="deck-actions"><a class="button primary" href="/p/${p.uid}">${m.toOverview}</a><a class="button" href="${page(p, 'questions')}?show=answered">${mm.questions.seeAnswered}</a></div></div></div>`);
+  }
+  const at = Math.max(0, open.findIndex((q) => q.ref === state.card));
+  const q = open[at]!;
+  const several = open.length > 1;
+  const id = parseRef(q.ref, 'question').id;
+  const o = originsOf(ctx, 'question', [id]).get(id);
+  const phase = o?.phase && o.phaseId !== null ? { key: o.phase, ref: `P-${o.phaseId}`, name: getPhase(ctx, o.phaseId).name } : undefined;
+  const go = (to: 'prev' | 'next' | 'close', cls: string, label: string, inner: Html | string): Html => html`<button class="${cls}" form="deck-form" name="go" value="${to}" formnovalidate${inner === label ? '' : html` title="${label}" aria-label="${label}"`}>${inner}</button>`;
+  return frame(
+    html`<header class="deck-top"><p id="deck-title">${m.of(num(at + 1), num(open.length))}</p>${several && open.length <= DECK_MARKS ? html`<ol class="deck-marks" aria-hidden="true">${open.map((x, i) => html`<li class="${i === at ? 'here' : ''}"></li>`)}</ol>` : ''}${go('close', 'deck-close', m.close, icon('x'))}</header>`,
+    html`<div class="deck-table">${several ? go('prev', 'deck-go prev', m.previous, icon('chevron-left')) : ''}
+<div class="deck-pile${open.length > 2 ? ' three' : several ? ' two' : ''}"><article class="deck-card">${askHead(p, q, true)}
+<div class="q-text">${questionText(q.text, phase?.key ?? null)}</div>
+<div class="q-meta">${questionLinks(ctx, p, q, phase, true)}</div>${problem}
+<form class="reply" id="deck-form" method="post" action="${page(p, 'questions')}"><input type="hidden" name="challenge" value="${panel.challenge(p, new Map([[q.ref, String(q.version)]]))}"><input type="hidden" name="ref" value="${q.ref}">
+<textarea name="answer" rows="4" maxlength="5000" required autofocus placeholder="${mm.ask.placeholder}" aria-label="${mm.ask.label(q.ref)}">${state.draft(q.ref)}</textarea></form>
+<div class="deck-actions"><button class="deck-save" form="deck-form">${several ? m.saveNext : m.save}${icon(several ? 'arrow-right' : 'check')}</button>${several ? go('next', 'deck-pass', m.pass, m.pass) : ''}</div>
+<p class="deck-note">${mm.ask.reaches(personName(q.createdBy))}</p></article>${state.way ? html`<span class="deck-gone" aria-hidden="true"></span>` : ''}</div>
+${several ? go('next', 'deck-go next', m.next, icon('chevron-right')) : ''}</div>${saved}`,
+  );
 }
 
 /** An answered question with the start of its answer, so it can be read without opening it. */
@@ -326,7 +397,7 @@ function answeredRow(p: ProjectLink, q: QuestionView, phase: PhaseChip): Html {
 <span class="qa-meta">${q.status === 'closed' ? m.closedNote : plan ? m.fromPlan : html`${m.answeredBy(personName(q.answeredBy ?? '?'))}, ${time(q.updatedAt)}`}${phase ? html` · ${phase.key} ${phase.name}` : ''}</span></span></a></li>`;
 }
 
-export function questionsPage(ctx: ProjectContext, p: ProjectLink, params: URLSearchParams = NO_PARAMS, panel?: ApprovalPanel, failed: string | null = null): Html {
+export function questionsPage(ctx: ProjectContext, p: ProjectLink, params: URLSearchParams = NO_PARAMS, panel?: ApprovalPanel, deck?: Html): Html {
   const mm = M();
   const m = mm.questions;
   const path = page(p, 'questions');
@@ -344,18 +415,17 @@ export function questionsPage(ctx: ProjectContext, p: ProjectLink, params: URLSe
   const nAnswered = r.all - nOpen;
   const tabs = tabsWith(nOpen, nAnswered);
   const sub = html`${mm.about.questions}${r.all ? html` <span class="nowrap">${m.sub(nOpen, nAnswered)}${mm.common.stop}</span>` : ''}`;
-  if (r.all === 0) return projectPage(ctx, p, 'questions', mm.sub.questions, html`<p class="empty">${m.none}</p>`, { sub });
+  if (r.all === 0) return projectPage(ctx, p, 'questions', mm.sub.questions, html`<p class="empty">${m.none}</p>`, { sub, ...(deck ? { dialog: deck } : {}) });
   const origins = originsOf(ctx, 'question', r.items.map((q) => parseRef(q.ref).id));
   const phaseOf = (q: QuestionView): PhaseChip => phases.get(origins.get(parseRef(q.ref).id)?.phase ?? '');
   const filtered = isFiltered(s, fields);
-  const token = open ? answerToken(p, r.items, panel) : null;
-  const problem = failed ? html`<div class="card flash bad" role="alert">${failed}</div>` : '';
+  const start = open && panel?.signedIn === true && nOpen > 0 ? html`<p class="deck-start"><a class="deck-open" href="${deckHref(p)}">${icon('layers')}${mm.hero.answer(num(nOpen), nOpen === 1)}</a><span>${mm.deck.about}</span></p>` : '';
   const list = !r.items.length
     ? emptyList(path, filtered, open ? html`${m.noneOpen}${nAnswered ? html` <a href="${listHref(path, s, { show: 'answered' }, tabs)}">${m.seeAnswered}</a>` : ''}` : m.noneAnswered)
     : open
-      ? html`<div class="asks">${r.items.map((q) => askCard(ctx, p, q, phaseOf(q), token))}</div>`
+      ? html`<div class="asks">${r.items.map((q) => askCard(ctx, p, q, phaseOf(q), panel))}</div>`
       : html`<ul class="qa-list card flush">${r.items.map((q) => answeredRow(p, q, phaseOf(q)))}</ul>`;
-  return projectPage(ctx, p, 'questions', mm.sub.questions, html`${problem}${listBar(path, s, m.search, fields, tabs)}${list}${pager(path, s, r, tabs)}`, { sub });
+  return projectPage(ctx, p, 'questions', mm.sub.questions, html`${start}${listBar(path, s, m.search, fields, tabs)}${list}${pager(path, s, r, tabs)}`, { sub, ...(deck ? { dialog: deck } : {}) });
 }
 
 /** Where an answer is: read by these agents, or still on its way to them. */
@@ -376,7 +446,7 @@ export function questionPage(ctx: ProjectContext, p: ProjectLink, id: number, pa
   const text = questionText(q.text, phaseName?.key ?? null);
   const main =
     q.status === 'open'
-      ? askCard(ctx, p, q, phaseName, answerToken(p, [q], panel))
+      ? askCard(ctx, p, q, phaseName, panel)
       : html`<div class="thread"><section class="said-q">${agentAvatar(q.createdBy)}<div><h2>${m.question}</h2><div class="text lead">${text}</div></div></section>${
           q.answer ? html`<section class="said-a"><h2>${m.answer}</h2><div class="text lead">${q.answer}</div></section>${answerWay(ctx, q)}` : html`<p class="empty">${m.closedNote}</p>`
         }</div>`;

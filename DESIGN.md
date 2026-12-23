@@ -102,9 +102,14 @@ always in the tooltip (`time()` in `shell.ts`).
   switches between two names of the same animation, which restarts it without a script.
 - **The brain is flat SVG slices** stacked with CSS 3D transforms, drawn on the server and the same
   for the same records. It sways slowly and is hidden from screen readers; the legend says the same.
-- **A question** is a card with its own answer box. An answered one reads as a thread, and under the
-  answer stands who has read it. Right after sending, the page looks a few times by itself.
-- **Motion** is the brain's sway, the token scenes, and the change from page to page (view
+- **Questions are answered in a deck**: one card in the middle of the screen over the blurred page,
+  the cards still to come under it, arrows at its sides, "Save and next" in yellow and "Skip" next to
+  it. The overview, the list and a question's page only link to it. Every way out of a card is a button
+  of its form, so half an answer is kept. The cards move with plain CSS animations, because the
+  browser's page transition takes no clicks while it runs.
+- **An answered question** reads as a thread, and under the answer stands who has read it. Opened right
+  after sending, the page looks a few times by itself.
+- **Motion** is the brain's sway, the token scenes, the cards of the deck, and the change from page to page (view
   transitions: the lit key slides to its new place, the opening changes over). Everything else only
   answers the pointer. All of it is off with `prefers-reduced-motion`.
 - **Contrast** is measured against the pixels behind the text, since text stands on gradients: at

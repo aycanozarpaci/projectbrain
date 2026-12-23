@@ -608,18 +608,74 @@ details.card > .scroll.rows { margin: 10px -16px 0; }
 .ask-head { display: flex; align-items: center; gap: 10px; font-size: 13px; }
 .ask-head .av { width: 38px; height: 38px; border-radius: 13px; }
 .ask-head > .turn, .ask-head > .ref { margin-left: auto; text-decoration: none; }
-.ask .q-text { font-size: 20px; font-weight: 600; line-height: 1.4; letter-spacing: -.025em; overflow-wrap: anywhere; max-width: 60ch; }
+.ask .q-text { font-size: 20px; font-weight: 600; line-height: 1.4; letter-spacing: -.025em; overflow-wrap: anywhere; white-space: pre-line; max-width: 60ch; }
 .q-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; color: var(--muted); font-size: 13px; }
 .q-meta:empty { display: none; }
 .reply { margin-top: auto; padding: 6px; border-radius: 18px; background: var(--sunken); box-shadow: 0 1px 2px rgba(12, 38, 30, .14) inset; transition: box-shadow .15s ease-out; }
 .reply:focus-within { box-shadow: 0 0 0 2px var(--ink) inset; }
 .reply textarea { display: block; width: 100%; min-height: 84px; padding: 10px 12px; border: 0; outline: 0; background: none; color: var(--ink); font: inherit; font-size: 15px; resize: vertical; field-sizing: content; max-height: 50vh; }
 .reply textarea::placeholder { color: var(--muted); }
-.reply-foot { display: flex; align-items: center; gap: 14px; padding: 4px 4px 4px 12px; }
-.reply-foot > span { flex: 1; min-width: 0; color: var(--muted); font-size: 12px; line-height: 1.4; }
-.reply button { display: inline-flex; align-items: center; gap: 9px; flex: none; height: 44px; padding: 0 18px; border: 0; border-radius: 14px; background: linear-gradient(180deg, #ffd96b, var(--signal)); color: var(--on-signal); font: inherit; font-weight: 700; cursor: pointer; box-shadow: 0 1px 0 rgba(255, 255, 255, .75) inset, 0 12px 22px -12px rgba(190, 130, 0, .9); transition: transform .15s ease-out; }
-.reply button:hover { transform: translateY(-1px); }
+/* The deck: the open questions one at a time, in the middle of the screen, over the list. */
+.deck-start { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 18px; margin: 0 0 20px; color: var(--muted); font-size: 13px; }
+.deck-start > span { flex: 1 1 260px; max-width: 64ch; }
+.deck-open, .deck-save { display: inline-flex; align-items: center; justify-content: center; gap: 10px; height: 50px; padding: 0 22px; border: 0; border-radius: 16px; background: linear-gradient(180deg, #ffd96b, var(--signal)); color: var(--on-signal); font: inherit; font-size: 15px; font-weight: 700; text-decoration: none; cursor: pointer; box-shadow: 0 1px 0 rgba(255, 255, 255, .75) inset, 0 14px 26px -14px rgba(190, 130, 0, .9); transition: transform .15s ease-out; }
+.deck-open:hover, .deck-save:hover { transform: translateY(-1px); }
+.scrim:has(+ .deck) { background: rgba(8, 18, 14, .86); backdrop-filter: blur(16px); }
+html:has(.deck) { overflow: hidden; }
+/* The browser's page change takes no clicks while it runs, so the deck has its own: a card put away to the side and the next one coming up. */
+html:has(.deck), body:has(.deck) :is(.mast, .pnav a) { view-transition-name: none; }
+html:has(.deck)::view-transition { pointer-events: none; }
+dialog.deck { position: fixed; z-index: 41; inset: 0; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: none; color: var(--ink); overflow: auto; }
+.deck-top { position: relative; display: flex; align-items: center; justify-content: center; gap: 18px; min-height: 84px; padding: 20px 80px; color: #fff; }
+.deck-top p { margin: 0; font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.deck-marks { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; margin: 0; padding: 0; }
+.deck-marks li { width: 22px; height: 5px; border-radius: 3px; background: rgba(255, 255, 255, .28); }
+.deck-marks li.here { background: var(--signal); }
+.deck-close, .deck-go { display: grid; place-items: center; flex: none; padding: 0; border: 1px solid rgba(255, 255, 255, .26); background: rgba(255, 255, 255, .1); color: #fff; cursor: pointer; transition: background .15s ease-out; }
+.deck-close { position: absolute; top: 20px; right: 24px; width: 44px; height: 44px; border-radius: 14px; }
+.deck-go { width: 56px; height: 56px; border-radius: 50%; }
+.deck-go svg.i { width: 26px; height: 26px; }
+.deck-close:hover, .deck-go:hover { background: rgba(255, 255, 255, .24); }
+.deck button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+.deck-card button:focus-visible, .deck-card a:focus-visible { outline-color: var(--ink); }
+.deck-table { grid-row: 2; display: flex; align-items: center; justify-content: center; gap: 28px; padding: 12px 24px 28px; }
+.deck-pile { position: relative; flex: 0 1 680px; min-width: 0; margin: auto 0; }
+/* The cards still to come lie under this one. */
+.deck-pile.two::before, .deck-pile.three::before, .deck-pile.three::after { content: ""; position: absolute; inset: 0; border-radius: 28px; background: color-mix(in srgb, var(--panel) 62%, #0d1f18); transform: translateY(14px) rotate(1.4deg); }
+.deck-pile.three::after { z-index: -1; background: color-mix(in srgb, var(--panel) 38%, #0d1f18); transform: translateY(24px) rotate(-1.8deg); }
+.deck-pile { isolation: isolate; }
+.deck-card { position: relative; z-index: 1; display: flex; flex-direction: column; gap: 16px; padding: 28px; border-radius: 28px; background: var(--panel); box-shadow: 0 0 0 1px rgba(255, 255, 255, .1), 0 30px 60px -24px rgba(0, 0, 0, .6); }
+.deck.moved .deck-card { animation: deck-up .26s cubic-bezier(.2, .8, .2, 1) both; }
+.deck.moved.back .deck-card { animation-name: deck-up-left; }
+.deck-gone { position: absolute; inset: 0; z-index: 2; border-radius: 28px; background: var(--panel); pointer-events: none; animation: deck-away .24s cubic-bezier(.4, 0, .9, .6) both; }
+.deck.back .deck-gone { animation-name: deck-away-right; }
+@keyframes deck-away { from { opacity: .95; } to { opacity: 0; visibility: hidden; transform: translateX(-60%) rotate(-9deg); } }
+@keyframes deck-away-right { from { opacity: .95; } to { opacity: 0; visibility: hidden; transform: translateX(60%) rotate(9deg); } }
+@keyframes deck-up { from { opacity: 0; transform: translateY(22px) scale(.96); } }
+@keyframes deck-up-left { from { opacity: 0; transform: translateX(-22%) rotate(-4deg); } }
+.deck-card .ask-head > a { margin-left: auto; text-decoration: none; }
+.deck-card .q-text { font-size: 22px; font-weight: 600; line-height: 1.4; letter-spacing: -.025em; overflow-wrap: anywhere; white-space: pre-line; max-height: 40vh; overflow: auto; }
+.deck-card .reply { margin: 0; }
+.deck-card .reply textarea { min-height: 112px; max-height: 40vh; }
+.deck-actions { display: flex; gap: 10px; }
+.deck-save { flex: 1; }
+.deck-pass { flex: none; height: 50px; padding: 0 26px; border: 1px solid var(--line-strong); border-radius: 16px; background: none; color: var(--ink); font: inherit; font-size: 15px; font-weight: 600; cursor: pointer; }
+.deck-pass:hover { background: var(--hover); }
+.deck-note { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.4; }
+.deck-problem { margin: 0; padding: 10px 14px; border-radius: 12px; background: var(--signal-soft); font-size: 14px; }
+.deck-saved { position: fixed; left: 50%; bottom: 22px; z-index: 2; display: flex; align-items: center; gap: 10px; margin: 0; padding: 10px 18px; border-radius: 14px; background: #fff; color: #12251d; font-size: 14px; font-weight: 500; transform: translateX(-50%); animation: deck-note 3.6s ease-in both; }
+.deck-saved:is(:hover, :focus-within) { animation-play-state: paused; }
+.deck-saved svg.i { color: #1a7f4e; }
+.deck-saved a { color: inherit; }
+@keyframes deck-note { 0%, 82% { opacity: 1; visibility: visible; } 100% { opacity: 0; visibility: hidden; } }
+.deck-card.done { align-items: center; max-width: 480px; margin: auto; padding: 40px 36px; text-align: center; }
+.deck-card.done > svg.i { width: 44px; height: 44px; color: var(--ok); }
+.deck-card.done h2 { margin: 0; font-size: 22px; }
+.deck-card.done p { margin: 0; color: var(--ink-2); }
+.deck-card.done p:empty { display: none; }
+.deck-card.done .deck-actions { flex-wrap: wrap; justify-content: center; }
 .ask-answer { display: grid; gap: 4px; margin-top: auto; padding-top: 12px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
+.ask-answer .button { justify-self: start; }
 .ask-answer code { padding: 8px 10px; border-radius: 8px; color: var(--ink); user-select: all; }
 /* An answered question reads as a conversation: the agent on the left, you on the right. */
 .thread { display: grid; gap: 14px; }
@@ -1061,9 +1117,15 @@ ${BRAIN_STYLE}
   .tiles { grid-template-columns: minmax(0, 1fr); }
   .tile { min-height: 0; }
   .tile .spark, .blocks { margin-top: 20px; }
-  .reply-foot { flex-wrap: wrap; padding-left: 4px; }
-  .reply-foot > span { flex-basis: 100%; padding: 0 8px; }
-  .reply button { flex: 1; justify-content: center; }
+  .deck-top { justify-content: flex-start; min-height: 72px; padding: 14px 76px 14px 20px; }
+  .deck-close { top: 14px; right: 14px; }
+  .deck-save { padding: 0 12px; }
+  .deck-pass { padding: 0 20px; }
+  .deck-marks li { width: 12px; }
+  .deck-table { flex-wrap: wrap; align-content: flex-start; gap: 34px 20px; padding: 4px 14px 72px; }
+  .deck-pile { order: -1; flex: 1 1 100%; margin: 0; }
+  .deck-card { padding: 20px; border-radius: 24px; }
+  .deck-card .q-text { font-size: 19px; }
   .chat { min-height: 0; padding-top: 170px; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } @view-transition { navigation: none; } }

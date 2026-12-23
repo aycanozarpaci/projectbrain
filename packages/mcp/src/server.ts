@@ -65,7 +65,7 @@ import { z } from 'zod';
  */
 
 export const SERVER_NAME = 'projectbrain';
-export const SERVER_VERSION = '1.1.3';
+export const SERVER_VERSION = '1.1.4';
 
 export interface ServerOptions {
   /** Directory inside the project; the project root is found by walking up. */

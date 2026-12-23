@@ -68,7 +68,7 @@ import { escapeHtml, Html, html, join, notes } from './html.js';
 import { M, statusLabel } from './i18n.js';
 import { icon, type IconName } from './icons.js';
 import { emptyList, filterPanel, isFiltered, listBar, pager, pageRequest, readList, selectField, statusOptions, type FilterField, type ListState, type QuickFilter } from './lists.js';
-import { answerToken, askCard, messages, personName, questionText } from './records.js';
+import { askCard, deckHref, messages, personName, questionText } from './records.js';
 import {
   actionLabel,
   agentAvatar,
@@ -763,7 +763,7 @@ function opening(ctx: ProjectContext, p: ProjectLink, s: ProjectSummary, since: 
   const counts = lobeCounts(ctx, s);
   const per = recordsPerPoint(counts);
   return html`<section class="hero"><div class="hero-words"><h1 class="sr">${mm.tabs.overview}</h1>${told}
-<div class="hero-do">${pending ? html`<a class="go" href="${page(p, 'approvals')}">${h.decide(num(pending), pending === 1)}${icon('arrow-right')}</a>` : ''}${asks ? html`<a class="${pending ? 'also' : 'go'}" href="${page(p, 'questions')}">${h.answer(num(asks), asks === 1)}${pending ? '' : icon('arrow-right')}</a>` : ''}${pending + asks === 0 ? html`<span class="calm">${icon('check')}${h.calm}</span>` : ''}<a class="also" href="${page(p, 'journal')}">${m.link}</a></div>
+<div class="hero-do">${pending ? html`<a class="go" href="${page(p, 'approvals')}">${h.decide(num(pending), pending === 1)}${icon('arrow-right')}</a>` : ''}${asks ? html`<a class="${pending ? 'also' : 'go'}" href="${deckHref(p)}">${h.answer(num(asks), asks === 1)}${pending ? '' : icon('arrow-right')}</a>` : ''}${pending + asks === 0 ? html`<span class="calm">${icon('check')}${h.calm}</span>` : ''}<a class="also" href="${page(p, 'journal')}">${m.link}</a></div>
 <ul class="lobes" aria-label="${h.legend}">${LOBES.map((l) => html`<li><a class="k-${l}" href="${page(p, l === 'waiting' && pending === 0 ? 'questions' : LOBE_PAGE[l])}"><strong>${num(counts[l])}</strong><span>${l === 'waiting' ? h.waiting : l === 'tasks' ? mm.tabs.tasks : mm.sub[l]}</span></a></li>`)}</ul></div>
 <div class="hero-brain">${brainModel(counts)}<p>${h.scale(num(per), per === 1)}</p></div></section>`;
 }
@@ -832,7 +832,6 @@ export function overviewPage(ctx: ProjectContext, p: ProjectLink, panel?: Approv
   // click away and this page goes on updating; otherwise it would stop at the first proposal.
   const elsewhere = view.live && panel?.signedIn === true;
   const forms = elsewhere ? undefined : panel;
-  const token = answerToken(p, blocking, forms);
 
   // Current work as lanes of task cards, like the board: the most useful thing on the page.
   const limit = 4;
@@ -853,7 +852,7 @@ ${list.length ? list.slice(0, limit).map((t) => taskCard(ctx, p, t, undefined, u
     mm.tabs.overview,
     html`${tiles(ctx, p, s, agents, nowOn(p, [...next.inProgress, ...next.inReview], workers), savings)}
 ${waitingCount ? html`<section class="attention"><div class="section-head"><h2>${m.waitingTitle}</h2>${pending.length ? foldToggle() : ''}</div>${pending.length ? decisionCard(ctx, p, pending, forms, false, elsewhere) : ''}
-${blocking.length ? html`<div class="asks">${blocking.map((q) => askCard(ctx, p, q, undefined, token, elsewhere))}</div>` : ''}
+${blocking.length ? html`<div class="asks">${blocking.map((q) => askCard(ctx, p, q, undefined, panel))}</div>` : ''}
 ${waiting.total > pending.length || stuck.total > blocking.length ? html`<p class="more-waiting">${waiting.total > pending.length ? html`<a href="${page(p, 'approvals')}">${m.moreRequests(num(waiting.total - pending.length))}</a>` : ''}${stuck.total > blocking.length ? html`<a href="${page(p, 'questions')}">${m.moreQuestions(num(stuck.total - blocking.length))}</a>` : ''}</p>` : ''}</section>` : ''}
 ${gettingStarted(p, s, agents, savings.deliveries, waiting.total)}
 <div class="section-head"><h2>${m.nextWork}</h2>${openTasks ? html`<a href="${page(p, 'tasks')}">${m.allOpen(openTasks)}</a>` : ''}</div>

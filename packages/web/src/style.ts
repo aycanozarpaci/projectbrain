@@ -803,6 +803,12 @@ a.phase-row:hover .phase-name { text-decoration: underline; text-underline-offse
 .update-banner { position: fixed; right: 24px; bottom: 24px; z-index: 40; max-width: 420px; display: flex; gap: 10px; align-items: flex-start; padding: 12px 16px; border-radius: 8px; background: var(--panel); border: 1px solid var(--line-strong); box-shadow: var(--shadow-over); }
 .update-banner p { margin: 0; }
 .update-banner .i { flex: none; margin-top: 3px; }
+.update-banner > div { min-width: 0; display: grid; gap: 8px; }
+.update-banner.consent { max-width: 460px; }
+.update-banner pre, .setting-row.updates pre { margin: 0; font-size: 12.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.update-banner .row-actions { padding: 2px 0 0; justify-content: flex-start; }
+.update-links { display: flex; gap: 18px; }
+.setting-row.updates .setting-value { display: grid; gap: 8px; justify-items: end; }
 .untracked h3 { margin: 0 0 8px; font-size: 15px; }
 .untracked ul { margin: 0 0 8px; display: grid; gap: 4px; }
 p.untracked { margin: 0 0 10px; }
@@ -1030,6 +1036,7 @@ ${BRAIN_STYLE}
   .verdict { flex-direction: column; align-items: flex-start; gap: 16px; padding: 20px; }
   .setting-row, .stacked .setting-row { grid-template-columns: minmax(0, 1fr); }
   .setting-value { text-align: left; }
+  .setting-row.updates .setting-value { justify-items: start; }
   .tiles { grid-template-columns: minmax(0, 1fr); }
   .tile { min-height: 0; }
   .tile .spark, .blocks { margin-top: 20px; }

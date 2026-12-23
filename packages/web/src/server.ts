@@ -22,10 +22,12 @@ import {
   THEMES,
   COLORS,
   tokenSavings,
+  updateSetting,
   type Language,
   type ProjectContext,
   type Theme,
   type Color,
+  type UpdateWatch,
 } from '@projectbrain/core';
 import { isPbError, parseRef, PbError, type ApprovalView } from '@projectbrain/shared';
 import { html, type Html } from './html.js';
@@ -73,7 +75,7 @@ import {
   type ShownRequests,
   useView,
 } from './pages.js';
-import { lobeCounts } from './shell.js';
+import { lobeCounts, newVersion, updatesQuestion } from './shell.js';
 import { styleIn } from './colors.js';
 import { STYLE } from './style.js';
 import { fontFile } from './fonts.js';
@@ -110,6 +112,8 @@ export interface UiOptions {
   version?: string;
   /** True once a newer ProjectBrain is on disk than the one this dashboard runs (see core watchCode). */
   outdated?: () => boolean;
+  /** Asks npm for a newer version once the person allowed it; without it this server never uses the network. */
+  updates?: UpdateWatch;
 }
 
 const BASE_HEADERS: Record<string, string> = {
@@ -155,6 +159,8 @@ const LIVE_COOKIE = 'pb_live';
 const ANSWER_LOOKS = 10;
 /** The texts under waiting requests start folded in this browser. */
 const FOLD_COOKIE = 'pb_fold';
+/** The new version whose notice this browser put away. */
+const SKIP_COOKIE = 'pb_skip';
 /** Plus the start of a project's uid: when this browser saw its overview, for "while you were away". */
 const SEEN_COOKIE = 'pb_seen_';
 /** Looking again within this time is still the same visit. */
@@ -358,7 +364,7 @@ export function createUiServer(opts: UiOptions = {}): Server {
   };
 
   /** What Settings shows about this dashboard, the data folders and every project's database. Read-only. */
-  function systemInfo(url: URL, all: Listed[]): SystemInfo {
+  function systemInfo(url: URL, all: Listed[], session: string | null): SystemInfo {
     return {
       url: `${url.origin}/`,
       approvals: approvals !== undefined,
@@ -366,6 +372,8 @@ export function createUiServer(opts: UiOptions = {}): Server {
       startedAt,
       node: process.versions.node,
       version: opts.version ?? null,
+      updates: opts.updates?.state() ?? null,
+      signedIn: session !== null,
       home,
       registry: registryPath(home),
       settingsFile: settingsPath(home),
@@ -386,7 +394,7 @@ export function createUiServer(opts: UiOptions = {}): Server {
     const segments = url.pathname.split('/').filter(Boolean).map((s) => decodeURIComponent(s));
     if (segments.length === 0) return { status: 200, title: m.common.projects, current: null, body: homePage(all) };
     if (segments.length === 1 && segments[0] === 'settings') {
-      return { status: 200, title: m.settings.title, current: null, body: settingsPage(prefs, safeBack(url.searchParams.get('back')), systemInfo(url, all), parseSection(url.searchParams.get('section'))) };
+      return { status: 200, title: m.settings.title, current: null, body: settingsPage(prefs, safeBack(url.searchParams.get('back')), systemInfo(url, all, session), parseSection(url.searchParams.get('section'))) };
     }
     if (segments[0] !== 'p' || segments[1] === undefined) return { status: 404, title: m.common.notFound, current: null, body: notFound(m.common.noSuchPage) };
 
@@ -466,6 +474,34 @@ export function createUiServer(opts: UiOptions = {}): Server {
     if (body === null) return { status: 404, title: m.common.notFound, current: p.uid, body: notFound(m.common.noSuchPage) };
     const title = tab === 'search' ? `${m.search.title} · ${p.name}` : item ? `${item} · ${p.name}` : p.name;
     return { status: 200, title, current: p.uid, body };
+  }
+
+  /** On the project list and a project's overview only, so that work elsewhere is not interrupted. */
+  function noticeFor(url: URL, session: string | null, skipped: string | null): Html | undefined {
+    if (opts.updates === undefined || url.search !== '' || !/^\/(p\/[0-9a-f]{32}\/?)?$/.test(url.pathname)) return undefined;
+    const { allowed, newer } = opts.updates.state();
+    if (allowed === null && session !== null) return updatesQuestion(url.pathname);
+    return newer !== null && newer !== skipped ? newVersion(newer, opts.updates.current, url.pathname) : undefined;
+  }
+
+  /** POST /settings/updates from a signed-in session: may this dashboard ask npm for new versions? */
+  async function handleUpdates(req: IncomingMessage, res: ServerResponse, port: number): Promise<void> {
+    const posted = await signedForm(req, res, port);
+    if (posted === null) return;
+    const value = posted.form.get('updates');
+    if (value !== 'on' && value !== 'off') {
+      refuse(res)(400, 'Choose on or off.');
+      return;
+    }
+    try {
+      updateSetting('updates', value, home);
+    } catch (err) {
+      refuse(res)(500, err instanceof Error ? err.message : String(err));
+      return;
+    }
+    // The person just said yes, so the page they come back to can already have the answer.
+    await opts.updates?.look();
+    redirect(res, safeBack(posted.form.get('back')));
   }
 
   const refuse = (res: ServerResponse) => (status: number, message: string): null => {
@@ -658,6 +694,10 @@ export function createUiServer(opts: UiOptions = {}): Server {
       await handleAnswer(req, res, url, port);
       return;
     }
+    if (req.method === 'POST' && approvals !== undefined && url.pathname === '/settings/updates') {
+      await handleUpdates(req, res, port);
+      return;
+    }
     if (req.method !== 'GET' && !head) {
       send(res, 405, 'text/plain; charset=utf-8', 'The ProjectBrain dashboard only shows information here.\n', false, { Allow: 'GET, HEAD' });
       return;
@@ -699,7 +739,7 @@ export function createUiServer(opts: UiOptions = {}): Server {
     }
 
     // GET /settings?lang=..&theme=..&live=..: remember the choice in this browser, then go back.
-    if (url.pathname === '/settings' && ['lang', 'theme', 'color', 'live', 'fold'].some((k) => url.searchParams.has(k))) {
+    if (url.pathname === '/settings' && ['lang', 'theme', 'color', 'live', 'fold', 'skip'].some((k) => url.searchParams.has(k))) {
       const lang = url.searchParams.get('lang');
       const theme = url.searchParams.get('theme');
       const color = url.searchParams.get('color');
@@ -717,12 +757,16 @@ export function createUiServer(opts: UiOptions = {}): Server {
       const fromElsewhere = !['same-origin', 'none', undefined].includes(req.headers['sec-fetch-site'] as string | undefined);
       if (fold === '1' && !fromElsewhere) cookies.push(`${FOLD_COOKIE}=1; ${attrs}`);
       else if (fold === '0') cookies.push(`${FOLD_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`);
+      const skip = url.searchParams.get('skip');
+      if (skip !== null && /^\d{1,6}\.\d{1,6}\.\d{1,6}$/.test(skip)) cookies.push(`${SKIP_COOKIE}=${skip}; ${attrs}`);
       const target = url.searchParams.get('stay') === '1' ? `/settings?${new URLSearchParams({ back }).toString()}` : back;
       res.writeHead(303, { ...headers, Location: target, 'Content-Length': 0, ...(cookies.length ? { 'Set-Cookie': cookies } : {}) });
       res.end();
       return;
     }
 
+    // Not waited for: what npm answers is on the next page.
+    void opts.updates?.look();
     const prefs = preferences(req);
     useLanguage(prefs.language);
     useView({ path: `${url.pathname}${url.search}`, live: prefs.live, folded: prefs.folded });
@@ -743,7 +787,7 @@ export function createUiServer(opts: UiOptions = {}): Server {
         page = errorPage(isPbError(err) && (err.code === 'NOT_FOUND' || err.code === 'VALIDATION') ? 404 : 500, message);
       }
       const path = `${url.pathname}${url.search}`;
-      send(res, page.status, 'text/html; charset=utf-8', layout(page.title, links, page.current, page.body, { footer: footer(session), theme: prefs.theme, color: prefs.color, path, updated: opts.outdated?.() ?? false }).value, head, visit && page.status === 200 ? { 'Set-Cookie': `${seenCookie}=${visit.cookie}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${PREF_MAX_AGE}` } : {});
+      send(res, page.status, 'text/html; charset=utf-8', layout(page.title, links, page.current, page.body, { footer: footer(session), theme: prefs.theme, color: prefs.color, path, updated: opts.outdated?.() ?? false, notice: noticeFor(url, session, cookie(req, SKIP_COOKIE)) }).value, head, visit && page.status === 200 ? { 'Set-Cookie': `${seenCookie}=${visit.cookie}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${PREF_MAX_AGE}` } : {});
     } finally {
       useLanguage('en');
       useView({});

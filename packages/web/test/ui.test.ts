@@ -2,7 +2,7 @@ import { request } from 'node:http';
 import { cpSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { answerQuestion, approvalDigest, getApproval, type ProjectContext, addHandoff, addQuestion, addTask, editTask, getContext, getQuestion, getTaskDetail, moveTask, proposeMemory, submitEvidence, hookCommand, proposeImport, initProject, listApprovals, listEvents, listTasks, openProject, proposeDecision, proposeRule, recordBriefDelivery, recordContextDelivery, recordSession, takeAnswers, registerProject, setRecordLanguage, tokenSavings, updateSetting } from '@projectbrain/core';
+import { LANGUAGES, answerQuestion, approvalDigest, getApproval, type ProjectContext, addHandoff, addQuestion, addTask, editTask, getContext, getQuestion, getTaskDetail, moveTask, proposeMemory, submitEvidence, hookCommand, proposeImport, initProject, listApprovals, listEvents, listTasks, openProject, proposeDecision, proposeRule, recordBriefDelivery, recordContextDelivery, recordSession, takeAnswers, registerProject, setRecordLanguage, tokenSavings, updateSetting, watchUpdates } from '@projectbrain/core';
 import { approve as approveShown, reject, type HumanConfirmation } from '@projectbrain/core/trusted';
 import { makeTsApp, removeDir, tempDir, writeFiles } from '../../core/test/helpers.js';
 import { nextVisit, safeBack, startUiServer } from '../src/server.js';
@@ -562,7 +562,11 @@ describe('read-only dashboard', () => {
     expect(byHeader).not.toContain('Current work');
     // Stored text is shown as written, never translated.
     expect(byHeader).toContain('Which payment provider?');
-    expect((await get(ui.port, `/p/${uid}`, { headers: { 'accept-language': 'de-DE,fr;q=0.8' } })).body).toContain('<html lang="en"');
+    expect((await get(ui.port, `/p/${uid}`, { headers: { 'accept-language': 'nl-NL,sv;q=0.8' } })).body).toContain('<html lang="en"');
+    expect((await get(ui.port, `/p/${uid}`, { headers: { 'accept-language': 'de-DE,fr;q=0.8' } })).body).toContain('<html lang="de"');
+    // Punctuation the page puts between texts follows the language too.
+    expect((await get(ui.port, `/p/${uid}/tasks`, { headers: { cookie: 'pb_lang=zh' } })).body).toMatch(/。<\/span>/);
+    expect((await get(ui.port, `/p/${uid}`, { headers: { cookie: 'pb_lang=de' } })).body).toMatch(/<span class="tl-line"><strong>[^<]+:<\/strong>/);
 
     // The machine's settings beat the browser's languages; a browser's own choice beats both.
     updateSetting('language', 'tr', home);
@@ -876,7 +880,7 @@ describe('read-only dashboard', () => {
   it('has every message in every language', () => {
     const shape = (o: unknown): unknown =>
       o && typeof o === 'object' && !(o.constructor && o.constructor.name === 'Html') ? Object.fromEntries(Object.entries(o).map(([k, v]) => [k, shape(v)])) : typeof o;
-    expect(shape(CATALOGS.tr)).toEqual(shape(CATALOGS.en));
+    for (const language of LANGUAGES) expect(shape(CATALOGS[language]), language).toEqual(shape(CATALOGS.en));
   });
 });
 
@@ -971,6 +975,112 @@ describe('approving in the dashboard', () => {
       c.close();
     }
   };
+
+  describe('notice of a new version', () => {
+    /** A dashboard whose npm answers `latest`; `asked` counts the requests. */
+    const withNpm = async (latest: string, use: (port: number, cookie: string, asked: () => number) => Promise<void>, version = '1.1.0') => {
+      let asked = 0;
+      const npm = (async () => {
+        asked += 1;
+        return Response.json({ latest });
+      }) as typeof fetch;
+      const refuse = () => {
+        throw new Error('not used here');
+      };
+      const own = await startUiServer({ port: 0, home, version, updates: watchUpdates(version, { home, fetch: npm }), approvals: { signInToken: 'one', approve: refuse, reject: refuse } });
+      try {
+        const r = await send(own.port, '/session/one');
+        await use(own.port, String(r.headers['set-cookie']).split(';')[0]!, () => asked);
+      } finally {
+        await own.close();
+      }
+    };
+    const body = async (port: number, path: string, cookie?: string) => (await send(port, path, cookie ? { headers: { cookie } } : {})).body;
+    const choose = (port: number, cookie: string | null, updates: string, back = '/', origin = `http://127.0.0.1:${port}`) =>
+      send(port, '/settings/updates', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', origin, ...(cookie ? { cookie } : {}) }, body: new URLSearchParams({ updates, back }).toString() });
+
+    it('asks the signed-in person once, and asks npm only after a yes', async () => {
+      await withNpm('1.2.0', async (port, cookie, asked) => {
+        for (const path of ['/', `/p/${uid}`]) {
+          expect(await body(port, path, cookie)).toContain('Tell you here when a new version is out?');
+          expect(await body(port, path)).not.toContain('update-banner');
+        }
+        for (const path of [`/p/${uid}/tasks`, `/p/${uid}?connect=1`, '/settings']) expect(await body(port, path, cookie)).not.toContain('update-banner');
+        expect(asked()).toBe(0);
+
+        const yes = await choose(port, cookie, 'on', `/p/${uid}`);
+        expect([yes.status, yes.headers.location]).toEqual([303, `/p/${uid}`]);
+        expect(asked()).toBe(1);
+        const overview = await body(port, `/p/${uid}`, cookie);
+        expect(overview).toContain('ProjectBrain 1.2.0 is out.');
+        expect(overview).toContain('You have 1.1.0.');
+        expect(overview).toMatch(/<pre>npm install -g @[a-z]+\/[a-z]+@latest<\/pre>/);
+        expect(overview).not.toContain('Tell you here when');
+        expect(await body(port, '/', `${cookie}; pb_lang=tr`)).toContain('ProjectBrain 1.2.0 çıktı.');
+        expect(asked()).toBe(1);
+      });
+    });
+
+    it('takes no for an answer, and Settings can change it', async () => {
+      await withNpm('1.2.0', async (port, cookie, asked) => {
+        await choose(port, cookie, 'off');
+        expect(await body(port, '/', cookie)).not.toContain('update-banner');
+        const settings = '/settings?section=dashboard&back=%2F';
+        expect(await body(port, settings, cookie)).toContain('value="on">Turn on</button>');
+        // Without a session the page says how, and has no form.
+        const visitor = await body(port, settings);
+        expect(visitor).toContain('projectbrain config set updates on');
+        expect(visitor).not.toContain('/settings/updates');
+        expect(asked()).toBe(0);
+        expect((await choose(port, cookie, 'on', settings)).headers.location).toBe(settings);
+        const on = await body(port, settings, cookie);
+        expect(on).toContain('ProjectBrain 1.2.0 is out.');
+        expect(on).toContain('value="off">Turn off</button>');
+      });
+    });
+
+    it('can be put away until the version after it', async () => {
+      updateSetting('updates', 'on', home);
+      await withNpm('1.2.0', async (port, cookie) => {
+        await body(port, '/', cookie);
+        const notice = await body(port, '/', cookie);
+        const href = /href="(\/settings\?skip=[^"]+)"/.exec(notice)![1]!.replaceAll('&amp;', '&');
+        const skip = String((await send(port, href, { headers: { cookie } })).headers['set-cookie']).split(';')[0]!;
+        expect(skip).toBe('pb_skip=1.2.0');
+        expect(await body(port, '/', `${cookie}; ${skip}`)).not.toContain('update-banner');
+        expect(await body(port, '/', `${cookie}; pb_skip=1.1.5`)).toContain('ProjectBrain 1.2.0 is out.');
+        expect((await send(port, '/settings?skip=%0d%0aX&back=/', { headers: { cookie } })).headers['set-cookie']).toBeUndefined();
+      });
+    });
+
+    it('says nothing with the newest version', async () => {
+      updateSetting('updates', 'on', home);
+      await withNpm('1.1.0', async (port, cookie) => {
+        await body(port, '/', cookie);
+        expect(await body(port, '/', cookie)).not.toContain('update-banner');
+        expect(await body(port, '/settings?section=dashboard', cookie)).toContain('You have the newest version');
+      });
+    });
+
+    it('accepts the choice only from a signed-in dashboard page', async () => {
+      await withNpm('1.2.0', async (port, cookie, asked) => {
+        expect((await choose(port, null, 'on')).status).toBe(403);
+        expect((await choose(port, cookie, 'on', '/', 'https://evil.example')).status).toBe(403);
+        expect((await choose(port, cookie, 'maybe')).status).toBe(400);
+        expect((await choose(port, cookie, 'off', '//evil.example/')).headers.location).toBe('/');
+        expect((await send(port, '/settings/updates?updates=on', { headers: { cookie } })).status).toBe(404);
+        expect(asked()).toBe(0);
+      });
+      // A dashboard without approvals takes no posts at all.
+      const plain = await startUiServer({ port: 0, home });
+      try {
+        expect((await choose(plain.port, null, 'on')).status).toBe(405);
+        expect(await body(plain.port, '/settings?section=dashboard')).not.toContain('New versions');
+      } finally {
+        await plain.close();
+      }
+    });
+  });
 
   describe('answering a question', () => {
     const question = <T>(use: (c: ProjectContext) => T): T => {

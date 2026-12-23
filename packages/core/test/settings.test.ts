@@ -23,7 +23,7 @@ describe('personal settings', () => {
   });
 
   it('refuses unknown keys and values without writing anything', () => {
-    for (const [k, v] of [['language', 'de'], ['theme', 'neon'], ['color', 'neon'], ['colour', 'red']] as const) {
+    for (const [k, v] of [['language', 'nl'], ['theme', 'neon'], ['color', 'neon'], ['updates', 'yes'], ['colour', 'red']] as const) {
       try {
         updateSetting(k as 'language', v, home);
         expect.unreachable();
@@ -47,8 +47,10 @@ describe('personal settings', () => {
   it('picks a supported language from Accept-Language', () => {
     expect(languageFromAcceptHeader(undefined)).toBeNull();
     expect(languageFromAcceptHeader('tr-TR,tr;q=0.9,en-US;q=0.8')).toBe('tr');
-    expect(languageFromAcceptHeader('de-DE,en;q=0.5,tr;q=0.4')).toBe('en');
+    expect(languageFromAcceptHeader('nl-NL,en;q=0.5,tr;q=0.4')).toBe('en');
     expect(languageFromAcceptHeader('en;q=0.2, tr;q=0.9')).toBe('tr');
-    expect(languageFromAcceptHeader('tr;q=0, fr')).toBeNull();
+    expect(languageFromAcceptHeader('tr;q=0, nl')).toBeNull();
+    expect(languageFromAcceptHeader('pt-PT, en;q=0.5')).toBe('pt');
+    expect(languageFromAcceptHeader('zh-CN,zh;q=0.9')).toBe('zh');
   });
 });

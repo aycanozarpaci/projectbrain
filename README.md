@@ -33,7 +33,7 @@ It is not the right tool for a team that needs a shared server: every person has
 - **One memory for every agent and session.** Switch from Claude Code to Codex, or start a fresh session tomorrow, and the agent starts with the same rules, decisions and notes instead of rediscovering the repository.
 - **You stay in charge.** Agents can read everything and propose anything. Rules, decisions, memory, imported plans and reviews become active only when a person approves them in a terminal or in a browser session started from one. No agent tool can approve anything.
 - **Work you can check.** Tasks have acceptance criteria, evidence, dependencies and an optional human review before they count as done.
-- **Local-first.** One SQLite file per repository. No account, no cloud, no telemetry. ProjectBrain calls no LLM, and nothing leaves your machine.
+- **Local-first.** One SQLite file per repository. No account, no cloud, no telemetry. ProjectBrain calls no LLM, and nothing about you or your projects leaves your machine. The only thing it can ask the internet is whether a newer version is out, and only if you say yes to that.
 
 It is not a coding agent. It is the notebook your agents share, with you as the editor.
 
@@ -105,7 +105,7 @@ projectbrain ui                                  # open the dashboard at http://
 | ![Two questions from agents, each with a box to answer it](docs/screenshots/questions.png) | ![The overview in the dark theme](docs/screenshots/overview-dark.png) |
 | **Questions.** What an agent could not decide without you. Write the answer there; the page shows who has read it. | **Dark theme.** The same dashboard, following your system or your choice. |
 
-The dashboard comes in light and dark themes, in seven colors and in English and Turkish. Choose them under Settings, or for every browser with `projectbrain config set theme dark`, `color petrol` or `language tr`.
+The dashboard comes in light and dark themes, in seven colors and in ten languages: English, Turkish, Spanish, Brazilian Portuguese, German, French, Russian, Simplified Chinese, Japanese and Korean. It follows your browser's language until you choose one under Settings, or for every browser with `projectbrain config set language de`; `theme dark` and `color petrol` work the same way. The terminal speaks English and Turkish. The eight newer languages were translated with AI and not yet checked by native speakers; corrections are welcome in [`packages/web/src/i18n/`](packages/web/src/i18n/).
 
 **The brain** on the overview is drawn from the project's own records: one light is one decision, rule, task, memory entry or note, each kind in its own part, and what waits for you is the yellow stem. A new project starts dark and fills up as agents work.
 
@@ -198,6 +198,8 @@ Each repository gets its own server registration, so an agent sees only the proj
 
 **Updating:** after `npm install -g @canozkanozarpaci/projectbrain` again, an open dashboard shows "A newer ProjectBrain was installed", and an agent's MCP server asks you to restart the session (in Claude Code, `/mcp` reconnects it). CLI commands and the hook use the new code right away.
 
+**Hearing about new versions:** the dashboard asks you once whether it may look for them. If you say yes, it asks the npm registry for ProjectBrain's newest version number, at most once a day, and shows the update command when there is a newer one. The request carries nothing about your projects; npm sees your IP address, as with any install. Nothing is downloaded or installed by itself. Change it under Settings, This dashboard, or with `projectbrain config set updates on` (or `off`).
+
 ### Several projects
 ```sh
 projectbrain projects                     # every project on this machine, with what waits for you
@@ -205,13 +207,14 @@ projectbrain projects add ../other-repo   # register an existing project (init d
 projectbrain projects forget other-repo   # remove the entry; the project's database is untouched
 projectbrain links add other-repo         # agents here also see other-repo's active decisions and rules
 ```
-Each repository keeps its own database. The registry, `~/.projectbrain/projects.json`, lists only uid, name and path; `PROJECTBRAIN_HOME` moves it elsewhere. A database that was not created on your computer (for example one that came with a clone or a template, or in a folder you moved) is not opened until you accept it: `projectbrain init` or `projectbrain projects add` shows its rules, decisions and other texts and asks for a typed code, once. A database that git tracks has to be taken out of git first (`git rm --cached ".projectbrain/brain.db*"`), because a pull could change it. Damaged files, or files with triggers, views or other additions, cannot be accepted. Links are read-only: nothing is written to the linked project, and agents cannot add or remove links.
+Each repository keeps its own database. The registry, `~/.projectbrain/projects.json`, lists only uid, name and path; `PROJECTBRAIN_HOME` moves it elsewhere. A database that was not created on your computer (for example one that came with a clone or a template, or in a folder you moved) is not opened until you accept it: `projectbrain init` or `projectbrain projects add` shows its rules, decisions and every other text agents could get, down to names and file paths, and asks for a typed code, once. A database that git tracks has to be taken out of git first (`git rm --cached ".projectbrain/brain.db*"`), because a pull could change it. Damaged files, or files with triggers, views or other additions, cannot be accepted. Links are read-only: nothing is written to the linked project, and agents cannot add or remove links.
 
 ### Language and look
 ```sh
-projectbrain config set language tr   # interface language for you: en | tr
+projectbrain config set language tr   # dashboard: en | tr | es | pt | de | fr | ru | zh | ja | ko; terminal: en | tr
 projectbrain config set theme dark    # dashboard theme: auto | light | dark
 projectbrain config set color petrol  # dashboard color: pine | emerald | forest | petrol | midnight | plum | graphite
+projectbrain config set updates on    # tell me in the dashboard about new versions: on | off
 projectbrain language tr              # record language for this project: any code, such as tr, de, pt-BR
 ```
 The **interface language** is personal. The **record language** belongs to the project: agents are told to write their rules, decisions, questions, task titles and notes in it. `--json` output and the text agents receive stay in English so scripts and agents can rely on them.
@@ -250,7 +253,7 @@ It never:
 `init` lists the files it skipped and why, including files and folders the system does not let it read; those never stop the scan.
 
 ### Where data lives
-`.projectbrain/brain.db` in the repository root, with its own `.gitignore` so it is never committed. Before a new version of ProjectBrain changes the database, it keeps one copy of it as `.projectbrain/brain.before-upgrade.db`; an older version refuses a database that a newer one has changed. Outside repositories, ProjectBrain writes only the project registry, your settings and the record of which databases are yours, all in `~/.projectbrain/`. `agents install` / `uninstall` write agent configuration only after you confirm the diff.
+`.projectbrain/brain.db` in the repository root, with its own `.gitignore` so it is never committed. Before a new version of ProjectBrain changes the database, it keeps one copy of it as `.projectbrain/brain.before-upgrade.db`; an older version refuses a database that a newer one has changed. Outside repositories, ProjectBrain writes only the project registry, your settings, the record of which databases are yours and, if you allowed it, the newest version number, all in `~/.projectbrain/`. `agents install` / `uninstall` write agent configuration only after you confirm the diff.
 
 ### Security model in short
 ProjectBrain keeps agents from approving their own proposals through MCP, and shows you what you approve: you approve with a typed code in a terminal, or in the dashboard you opened from one, and the approval holds only for the text you saw. Databases from somewhere else are not used until you accept them.

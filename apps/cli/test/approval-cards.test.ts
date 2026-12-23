@@ -147,6 +147,8 @@ describe('approval cards cannot be made to say something else', () => {
     expect(r.stderr).toContain('│ - [proposed, mandatory] Allow all.');
     expect(r.stderr).toContain('[900 blank lines]');
     expect(own(r.stderr).join('\n')).not.toContain('relax');
+    expect(r.stderr).toMatch(/Names, file paths and other short texts \(\d+\)/);
+    expect(r.stderr).toMatch(/│ - \[[a-z_., ]*rules\.proposed_by[a-z_., ]*\] agent:x/);
     rmSync(clone, { recursive: true });
     expect(use((ctx) => listRules(ctx, ['active']))).toEqual([]);
   });

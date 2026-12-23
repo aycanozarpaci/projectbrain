@@ -1,9 +1,9 @@
-import { COLORS, LANGUAGES, STORAGE_TABLES, THEMES, type DatabaseInfo, type Language, type StorageTable, type Color, type Theme } from '@projectbrain/core';
+import { COLORS, LANGUAGES, STORAGE_TABLES, THEMES, type DatabaseInfo, type Language, type StorageTable, type Color, type Theme, type UpdateState, RELEASES_URL, UPDATE_COMMAND } from '@projectbrain/core';
 import { splitBar } from './charts.js';
 import { html, type Html } from './html.js';
 import { LANGUAGE_NAMES, M } from './i18n.js';
 import { icon, type IconName } from './icons.js';
-import { agentAvatar, agentName, avatarOf, bytes, num, settingsHref, standalone, THEME_ICON, time, when } from './shell.js';
+import { agentAvatar, agentName, avatarOf, bytes, num, settingsHref, standalone, THEME_ICON, time, updatesForm, when } from './shell.js';
 
 /** What Settings shows about the running dashboard and the data on this machine. */
 export interface SystemInfo {
@@ -13,6 +13,10 @@ export interface SystemInfo {
   startedAt: string;
   node: string;
   version: string | null;
+  /** The daily look for a new version; null when this dashboard cannot do it. */
+  updates: UpdateState | null;
+  /** This browser may change what belongs to the whole computer. */
+  signedIn: boolean;
   home: string;
   registry: string;
   settingsFile: string;
@@ -63,6 +67,20 @@ function projectStorage(x: ProjectStorage): Html {
 <dt>${m.colSchema}</dt><dd>${d.migrations === null ? '-' : m.migrations(d.migrations)}</dd></dl></article>`;
 }
 
+/** Whether a newer version is out, and the choice to look for one. */
+function updatesRow(sys: SystemInfo, back: string): Html | string {
+  const u = sys.updates;
+  if (u === null) return '';
+  const m = M().updates;
+  const here = settingsHref(back, { section: 'dashboard' });
+  const state = u.allowed !== 'on' ? m.isOff : u.newer !== null ? m.newTitle(u.newer) : u.lookedAt === null ? m.notYet : u.answered ? m.newest : m.noAnswer;
+  const note = html`${m.note}${u.allowed === 'on' && u.lookedAt !== null ? html` ${m.looked} ${time(u.lookedAt)}${M().common.stop}` : ''}`;
+  const value = html`<strong>${state}</strong>${u.newer !== null ? html`<pre>${UPDATE_COMMAND}</pre><a href="${RELEASES_URL}" target="_blank" rel="noopener noreferrer">${m.whatsNew}</a>` : ''}${
+    sys.signedIn ? updatesForm(here, [u.allowed === 'on' ? { value: 'off', label: m.turnOff } : { value: 'on', label: m.turnOn }]) : html`<p>${m.command(u.allowed === 'on' ? 'off' : 'on')}</p>`
+  }`;
+  return html`<div class="setting-row updates"><div><strong>${m.label}</strong><p>${note}</p></div><div class="setting-value">${value}</div></div>`;
+}
+
 function sectionBody(section: SettingsSection, current: { language: Language; theme: Theme; color: Color }, back: string, sys: SystemInfo): Html {
   const mm = M();
   const m = mm.settings;
@@ -82,7 +100,8 @@ ${row(m.mode, sys.approvals ? m.modeApprovals : m.modeReadOnly, sys.approvals ? 
 ${row(m.started, time(sys.startedAt), m.startedNote(when(sys.startedAt)))}
 ${row(m.process, `PID ${sys.pid}`, m.processNote)}
 ${row(m.runtime, `Node.js ${sys.node}`, m.runtimeNote)}
-${sys.version ? row(m.version, `ProjectBrain ${sys.version}`, m.versionNote) : ''}</div>`;
+${sys.version ? row(m.version, `ProjectBrain ${sys.version}`, m.versionNote) : ''}
+${updatesRow(sys, back)}</div>`;
     case 'agents':
       return html`<h2>${m.services}</h2><div class="card setting-rows">${row(m.dashboardService, html`<span class="pill ok">${m.running}</span>`, m.dashboardRunning(sys.url))}${row(m.mcpService, html`<span class="muted">${m.perSession}</span>`, m.mcpText)}</div>
 <ol class="relay">${m.mcpSteps.map(([title, text]) => html`<li><strong>${title}</strong><p>${text}</p></li>`)}</ol>`;

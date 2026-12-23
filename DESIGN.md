@@ -40,7 +40,7 @@ priority), "Ask AI" panels, decoration that says nothing about the project.
    shows the stages a task really went through, with who and when.
 6. **Tint steps, not boxes.** Tinted ground, white cards, hairlines inside a card; never a card in a
    card. Board lanes are one flat tint of their status.
-7. **No scripts, nothing from the network.** Every interaction is a link, a form, `<details>` or
+7. **No scripts, and no page loads anything from the network.** Every interaction is a link, a form, `<details>` or
    a checkbox. The CSP forbids inline styles, so sizes that depend on data come from classes
    (`w0..w100`, `h0..h100`) or SVG attributes.
 

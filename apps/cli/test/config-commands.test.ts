@@ -19,11 +19,14 @@ describe('config: personal settings', () => {
     expect(empty.code).toBe(0);
     expect(empty.stdout).toContain('language  (not set');
     expect(empty.stdout).toContain('one of: en, tr');
+    expect(empty.stdout).toContain('updates   (not set: the dashboard asks you first)    one of: on, off');
 
     const set = await run(home, ['config', 'set', 'language', 'tr']);
     expect(set.code).toBe(0);
     expect(set.stdout).toContain('language = tr');
     expect((await run(home, ['config', 'get', 'language'])).stdout).toBe('tr\n');
+    expect((await run(home, ['config', 'set', 'language', 'ja'])).stdout).toContain('language = ja');
+    await run(home, ['config', 'set', 'language', 'tr']);
     expect(JSON.parse((await run(home, ['config', 'set', 'theme', 'light', '--json'])).stdout)).toEqual({ language: 'tr', theme: 'light' });
     expect(JSON.parse((await run(home, ['config', 'unset', 'language', '--json'])).stdout)).toEqual({ theme: 'light' });
   });

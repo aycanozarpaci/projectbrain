@@ -341,7 +341,7 @@ export function questionsPage(ctx: ProjectContext, p: ProjectLink, params: URLSe
   const nOpen = r.counts.open ?? 0;
   const nAnswered = r.all - nOpen;
   const tabs = tabsWith(nOpen, nAnswered);
-  const sub = html`${mm.about.questions}${r.all ? html` <span class="nowrap">${m.sub(nOpen, nAnswered)}.</span>` : ''}`;
+  const sub = html`${mm.about.questions}${r.all ? html` <span class="nowrap">${m.sub(nOpen, nAnswered)}${mm.common.stop}</span>` : ''}`;
   if (r.all === 0) return projectPage(ctx, p, 'questions', mm.sub.questions, html`<p class="empty">${m.none}</p>`, { sub });
   const origins = originsOf(ctx, 'question', r.items.map((q) => parseRef(q.ref).id));
   const phaseOf = (q: QuestionView): PhaseChip => phases.get(origins.get(parseRef(q.ref).id)?.phase ?? '');
@@ -501,7 +501,7 @@ export function journalPage(ctx: ProjectContext, p: ProjectLink, params: URLSear
     p,
     'journal',
     mm.sub.journal,
-    html`<div class="card chart-card">${chart}<p class="small muted chain">${summary.ok ? html`${pill('ok', m.intact)} ${m.events(num(summary.events))}. ${m.intactMeans}` : html`${pill('error', m.broken)} ${m.run} <code>${cmd(p, 'doctor')}</code>`}</p></div>
+    html`<div class="card chart-card">${chart}<p class="small muted chain">${summary.ok ? html`${pill('ok', m.intact)} ${m.events(num(summary.events))}${M().common.stop} ${m.intactMeans}` : html`${pill('error', m.broken)} ${m.run} <code>${cmd(p, 'doctor')}</code>`}</p></div>
 ${listBar(path, s, m.search, fields, quick)}
 ${r.items.length ? byDay(r.items, (e) => e.createdAt).map((g) => html`<h2 class="day-title">${dayTitle(g.day)}</h2><ol class="events card flush">${g.items.map((e) => eventRow(ctx, p, e))}</ol>`) : emptyList(path, isFiltered(s, fields) || Boolean(s.values['kind']), m.none)}
 ${pager(path, s, r, quick)}`,

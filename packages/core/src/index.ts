@@ -41,3 +41,4 @@ export * from './activity.js';
 export * from './settings.js';
 export * from './storage.js';
 export * from './record-language.js';
+export * from './updates.js';

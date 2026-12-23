@@ -1,5 +1,13 @@
 import type { Language } from '@projectbrain/core';
 import { html, type Html } from './html.js';
+import { de } from './i18n/de.js';
+import { es } from './i18n/es.js';
+import { fr } from './i18n/fr.js';
+import { ja } from './i18n/ja.js';
+import { ko } from './i18n/ko.js';
+import { pt } from './i18n/pt.js';
+import { ru } from './i18n/ru.js';
+import { zh } from './i18n/zh.js';
 
 /**
  * Dashboard text. English is the source language; every other language is a full catalog of
@@ -16,6 +24,10 @@ const en = {
   lang: 'en',
   locale: { date: 'en-GB', number: 'en-US' },
   common: {
+    /** Ends a sentence that the page puts together. */
+    stop: '.',
+    /** A name at the start of an activity line; languages whose lines have no verb put a colon after it. */
+    actor: (name: string): string => name,
     projects: 'Projects',
     allProjects: 'All projects',
     waitingForYou: 'waiting for you',
@@ -34,6 +46,26 @@ const en = {
     none: '-',
     pct: (n: number) => `${n}%`,
     language: 'Language',
+  },
+  updates: {
+    label: 'New versions',
+    askTitle: 'Tell you here when a new version is out?',
+    askText: 'The dashboard would ask npm, the site ProjectBrain is installed from, for the newest version number, at most once a day. Nothing about your projects is sent; npm sees your IP address, as with any install. ProjectBrain never installs anything by itself.',
+    yes: 'Yes, tell me',
+    no: 'No',
+    newTitle: (v: string) => `ProjectBrain ${v} is out.`,
+    newText: (current: string) => `You have ${current}. To update, run this in a terminal, then restart the dashboard and open agent sessions:`,
+    whatsNew: 'What is new',
+    notNow: 'Not now',
+    note: 'When on, the dashboard asks npm for the newest version number, at most once a day. Nothing about your projects is sent.',
+    looked: 'Last asked:',
+    isOff: 'Off',
+    notYet: 'On, not asked yet',
+    newest: 'You have the newest version',
+    noAnswer: 'npm did not answer; the next try is in a day',
+    turnOn: 'Turn on',
+    turnOff: 'Turn off',
+    command: (value: string) => html`Change it in a terminal: <code>projectbrain config set updates ${value}</code>`,
   },
   tabs: { overview: 'Overview', tasks: 'Tasks', knowledge: 'Knowledge', activity: 'Activity' },
   sub: { decisions: 'Decisions', rules: 'Rules', memory: 'Memory', questions: 'Questions', notes: 'Handoff notes', approvals: 'Approvals', journal: 'Journal', phases: 'Phases' },
@@ -758,7 +790,7 @@ const en = {
     colorNote: 'The color of the menu and the page openings, in both themes.',
     colors: { pine: 'Pine', emerald: 'Emerald', forest: 'Forest', petrol: 'Petrol', midnight: 'Midnight blue', plum: 'Plum', graphite: 'Graphite' } as Record<string, string>,
     browserNote: 'Choices made here are kept in this browser.',
-    defaultNote: html`<code>projectbrain config set language tr</code>, <code>theme light</code> or <code>color petrol</code> sets the default for every browser and for the terminal.`,
+    defaultNote: html`<code>projectbrain config set language tr</code>, <code>theme light</code> or <code>color petrol</code> sets the default for every browser. The terminal speaks English and Turkish.`,
     current: 'current',
     back: 'Back',
     toDark: 'Switch to the dark theme',
@@ -830,6 +862,8 @@ const tr: Messages = {
   lang: 'tr',
   locale: { date: 'tr-TR', number: 'tr-TR' },
   common: {
+    stop: '.',
+    actor: (name) => name,
     projects: 'Projeler',
     allProjects: 'Tüm projeler',
     waitingForYou: 'sizi bekliyor',
@@ -848,6 +882,26 @@ const tr: Messages = {
     none: '-',
     pct: (n) => `%${n}`,
     language: 'Dil',
+  },
+  updates: {
+    label: 'Yeni sürümler',
+    askTitle: 'Yeni sürüm çıkınca burada haber verilsin mi?',
+    askText: 'Pano, ProjectBrain’in kurulduğu yer olan npm’e günde en fazla bir kez en yeni sürümün numarasını sorar. Projelerinizle ilgili hiçbir şey gönderilmez; npm, her kurulumda olduğu gibi IP adresinizi görür. ProjectBrain kendiliğinden hiçbir şey kurmaz.',
+    yes: 'Evet, haber ver',
+    no: 'Hayır',
+    newTitle: (v: string) => `ProjectBrain ${v} çıktı.`,
+    newText: (current: string) => `Sizdeki sürüm ${current}. Güncellemek için bunu bir terminalde çalıştırın, sonra panoyu ve açık ajan oturumlarını yeniden başlatın:`,
+    whatsNew: 'Neler yeni',
+    notNow: 'Şimdi değil',
+    note: 'Açıkken pano, npm’e günde en fazla bir kez en yeni sürümün numarasını sorar. Projelerinizle ilgili hiçbir şey gönderilmez.',
+    looked: 'Son soruş:',
+    isOff: 'Kapalı',
+    notYet: 'Açık, henüz sorulmadı',
+    newest: 'En yeni sürüm sizde',
+    noAnswer: 'npm yanıt vermedi; bir gün sonra yeniden denenecek',
+    turnOn: 'Aç',
+    turnOff: 'Kapat',
+    command: (value: string) => html`Terminalde değiştirin: <code>projectbrain config set updates ${value}</code>`,
   },
   tabs: { overview: 'Genel bakış', tasks: 'Görevler', knowledge: 'Bilgi', activity: 'Etkinlik' },
   sub: { decisions: 'Kararlar', rules: 'Kurallar', memory: 'Bellek', questions: 'Sorular', notes: 'Devir notları', approvals: 'Onaylar', journal: 'Günlük', phases: 'Fazlar' },
@@ -1572,7 +1626,7 @@ const tr: Messages = {
     colorNote: 'Menünün ve sayfa açılışlarının rengi; iki temada da geçerli.',
     colors: { pine: 'Çam yeşili', emerald: 'Zümrüt', forest: 'Orman', petrol: 'Petrol', midnight: 'Gece mavisi', plum: 'Mürdüm', graphite: 'Grafit' },
     browserNote: 'Buradaki seçimler bu tarayıcıda saklanır.',
-    defaultNote: html`<code>projectbrain config set language tr</code>, <code>theme light</code> ya da <code>color petrol</code> tüm tarayıcılar ve terminal için varsayılanı belirler.`,
+    defaultNote: html`<code>projectbrain config set language tr</code>, <code>theme light</code> ya da <code>color petrol</code> tüm tarayıcılar için varsayılanı belirler. Terminalin dilleri İngilizce ve Türkçedir.`,
     current: 'geçerli',
     back: 'Geri',
     toDark: 'Koyu temaya geç',
@@ -1638,8 +1692,19 @@ const tr: Messages = {
   },
 };
 
-export const CATALOGS: Record<Language, Messages> = { en, tr };
-export const LANGUAGE_NAMES: Record<Language, string> = { en: 'English', tr: 'Türkçe' };
+export const CATALOGS: Record<Language, Messages> = { en, tr, es, pt, de, fr, ru, zh, ja, ko };
+export const LANGUAGE_NAMES: Record<Language, string> = {
+  en: 'English',
+  tr: 'Türkçe',
+  es: 'Español',
+  pt: 'Português (Brasil)',
+  de: 'Deutsch',
+  fr: 'Français',
+  ru: 'Русский',
+  zh: '简体中文',
+  ja: '日本語',
+  ko: '한국어',
+};
 
 let current: Messages = en;
 

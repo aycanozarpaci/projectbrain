@@ -1,8 +1,11 @@
 import Database from 'better-sqlite3';
+import { is } from 'drizzle-orm';
 import { readMigrationFiles } from 'drizzle-orm/migrator';
+import { getTableConfig, SQLiteTable } from 'drizzle-orm/sqlite-core';
 import { MIGRATIONS_FOLDER } from './connection.js';
+import * as schema from './schema.js';
 
-/** The tables whose text can reach an agent, with every column that carries it. The binding ones come last. */
+/** The records whose text reaches agents, shown row by row. The binding ones come last. Every other text column is in `otherTexts`. */
 const AGENT_TEXT = {
   project_links: { label: [], text: ['linked_name', 'linked_uid'] },
   imports: { label: ['status'], text: ['title', 'payload'] },
@@ -19,12 +22,36 @@ const AGENT_TEXT = {
 
 export type PeekTable = keyof typeof AGENT_TEXT;
 
+/** The journal and the measurements: no MCP tool reads text from them, and the journal repeats every record. */
+const NOT_FOR_AGENTS = new Set(['events', 'context_deliveries']);
+
+/** Values that cannot say anything: a moment, a hash or id, or numbers as JSON. */
+const SAYS_NOTHING = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z|[0-9a-f]{32}|[0-9a-f]{64}|[\d\s,[\]]*)$/;
+
+/**
+ * The text columns not shown row by row, read from the schema, so that a column added later is
+ * never forgotten. Agents get these too (who proposed a decision, the file behind an entry), and
+ * whoever made the file could have written anything into them.
+ */
+const OTHER_COLUMNS = Object.values(schema)
+  .filter((t) => is(t, SQLiteTable))
+  .map((t) => getTableConfig(t as SQLiteTable))
+  .filter((t) => !NOT_FOR_AGENTS.has(t.name))
+  .flatMap((t) => {
+    const own = AGENT_TEXT[t.name as PeekTable] as { label: readonly string[]; text: readonly string[] } | undefined;
+    return t.columns
+      .filter((c) => c.getSQLType() === 'text' && !own?.label.includes(c.name) && !own?.text.includes(c.name))
+      .map((c) => ({ table: t.name, column: c.name, known: new Set<string>(c.enumValues ?? []) }));
+  });
+
 /** What a database says about itself, read without migrating or writing to it. */
 export interface DatabasePeek {
   /** The first project row; null when there is none (or no such table). */
   project: { name: string; uid: string | null } | null;
   /** Every row, whatever its status or project, since search can return inactive ones too. */
   sections: Array<{ table: PeekTable; rows: Array<{ label: string; texts: string[] }> }>;
+  /** Every other text agents can get, such as names and file paths: each once, with the columns that hold it. */
+  otherTexts: Array<{ columns: string[]; text: string }>;
   /** Tables and columns an older ProjectBrain did not have yet. */
   missing: string[];
 }
@@ -130,7 +157,18 @@ export function peekDatabase(file: string): DatabasePeek | null {
       const values = (r: Record<string, unknown>, names: readonly string[]) => have(names).filter((n) => r[n] !== null && r[n] !== '' && r[n] !== '[]').map((n) => (JSON_TEXT.has(`${table}.${n}`) ? decoded(String(r[n])) : String(r[n])));
       return { table, rows: rows.map((r) => ({ label: values(r, label).join(', '), texts: values(r, text) })) };
     });
-    return { project: row === undefined ? null : { name: String(row.name), uid: typeof row.uid === 'string' ? row.uid : null }, sections, missing };
+    const project = row === undefined ? null : { name: String(row.name), uid: typeof row.uid === 'string' ? row.uid : null };
+    const others = new Map<string, Set<string>>();
+    for (const { table, column, known } of OTHER_COLUMNS) {
+      if (!columns(table).has(column)) continue;
+      for (const value of sqlite.prepare(`SELECT DISTINCT ${column} FROM ${table} WHERE ${column} IS NOT NULL ORDER BY 1`).pluck().all() as string[]) {
+        // The key of an imported task is its phase's key and a hash; thousands of hashes would bury the rest.
+        const text = column === 'item_key' ? value.replace(/#[0-9a-f]{16}$/, '') : value;
+        if (known.has(text) || SAYS_NOTHING.test(text) || (table === 'projects' && column === 'name' && text === project?.name)) continue;
+        others.set(text, (others.get(text) ?? new Set()).add(`${table}.${column}`));
+      }
+    }
+    return { project, sections, otherTexts: [...others].map(([text, where]) => ({ columns: [...where], text })), missing };
   } finally {
     sqlite.close();
   }

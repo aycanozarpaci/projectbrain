@@ -171,7 +171,7 @@ function inspect(root: string): ForeignProject {
   return { root: resolve(root), file: fileOf(root), digest: sha256(parts.map((p) => `${p.suffix}:${sha256(p.bytes)}`).join()), ...(peek ?? refuse(root, 'layout')) };
 }
 
-const isBlank = (peek: DatabasePeek) => peek.project === null && peek.sections.every((s) => s.rows.length === 0);
+const isBlank = (peek: DatabasePeek) => peek.project === null && peek.sections.every((s) => s.rows.length === 0) && peek.otherTexts.length === 0;
 
 /** What a database not known here holds, for the person who decides about it; null when it is known or absent. */
 export function foreignProject(root: string): ForeignProject | null {

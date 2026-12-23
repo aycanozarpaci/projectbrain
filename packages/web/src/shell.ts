@@ -1,4 +1,4 @@
-import { agentActivity, getSummary, pageHandoffs, savingsBreakdown, tokenSavings, type ProjectContext, type ProjectSummary, type Color, type Theme } from '@projectbrain/core';
+import { agentActivity, getSummary, pageHandoffs, RELEASES_URL, savingsBreakdown, tokenSavings, UPDATE_COMMAND, type ProjectContext, type ProjectSummary, type Color, type Theme } from '@projectbrain/core';
 import { TASK_STATUSES } from '@projectbrain/shared';
 import { brandMark, brandOf } from './brands.js';
 import { brainView, type Lobe, type LobeCounts } from './brain.js';
@@ -219,6 +219,24 @@ export interface LayoutOptions {
   path?: string;
   /** A newer ProjectBrain was installed after this dashboard started. */
   updated?: boolean;
+  /** A short message over the page: a new version, or the question whether to look for them. */
+  notice?: Html | undefined;
+}
+
+/** Yes or no to asking npm for new versions; `back` is where the answer leads. */
+export function updatesForm(back: string, buttons: ReadonlyArray<{ value: 'on' | 'off'; label: string; main?: boolean }>): Html {
+  return html`<form class="decide" method="post" action="/settings/updates"><input type="hidden" name="back" value="${back}"><span class="row-actions">${buttons.map((b) => html`<button class="${b.main ? 'yes' : 'no'}" name="updates" value="${b.value}">${b.label}</button>`)}</span></form>`;
+}
+
+/** Asked once, of a signed-in person: nothing goes over the network before the answer. */
+export function updatesQuestion(back: string): Html {
+  const m = M().updates;
+  return html`<section class="update-banner consent" aria-label="${m.askTitle}">${icon('sparkles')}<div><p><strong>${m.askTitle}</strong></p><p>${m.askText}</p>${updatesForm(back, [{ value: 'on', label: m.yes, main: true }, { value: 'off', label: m.no }])}</div></section>`;
+}
+
+export function newVersion(newer: string, current: string, back: string): Html {
+  const m = M().updates;
+  return html`<section class="update-banner" role="status">${icon('sparkles')}<div><p><strong>${m.newTitle(newer)}</strong> ${m.newText(current)}</p><pre>${UPDATE_COMMAND}</pre><p class="update-links"><a href="${RELEASES_URL}" target="_blank" rel="noopener noreferrer">${m.whatsNew}</a><a href="${settingsHref(back, { skip: newer })}">${m.notNow}</a></p></div></section>`;
 }
 
 /**
@@ -252,7 +270,7 @@ ${view.next !== null ? html`<meta http-equiv="refresh" content="2;url=${view.nex
 ${themeButton}
 <a class="setting" href="${settingsHref(path)}" title="${m.common.settings}" aria-label="${m.common.settings}">${icon('settings')}</a>
 </div></nav>
-<div class="frame">${opts.updated ? html`<div class="update-banner" role="status">${icon('refresh-cw')}<p><strong>${m.common.updatedTitle}</strong> ${m.common.updatedText}</p></div>` : ''}${body}
+<div class="frame">${opts.updated ? html`<div class="update-banner" role="status">${icon('refresh-cw')}<p><strong>${m.common.updatedTitle}</strong> ${m.common.updatedText}</p></div>` : (opts.notice ?? '')}${body}
 <footer class="note">${opts.footer ?? m.common.readOnlyFooter}</footer></div>
 </div></body></html>`;
 }

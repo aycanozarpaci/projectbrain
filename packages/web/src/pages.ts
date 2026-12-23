@@ -730,7 +730,7 @@ function opening(ctx: ProjectContext, p: ProjectLink, s: ProjectSummary, since: 
     r.events === 0
       ? html`<p class="hero-text">${h.quiet}</p><p class="hero-more">${h.quietText}</p>`
       : html`<p class="hero-when">${r.agents.length ? html`<span class="faces">${r.agents.slice(0, 3).map((a) => agentAvatar(a, 'sm'))}</span>` : ''}<span>${since === null ? m.day : m.away(ago(since))}</span></p>
-<p class="hero-text">${m.who(names, r.agents.length - names.length, num(r.events))}.</p>${parts.length ? html`<p class="hero-more">${m.did(parts)}</p>` : ''}`;
+<p class="hero-text">${m.who(names, r.agents.length - names.length, num(r.events))}${M().common.stop}</p>${parts.length ? html`<p class="hero-more">${m.did(parts)}</p>` : ''}`;
   const { pending } = s.approvals;
   const asks = s.questions.open;
   const counts = lobeCounts(ctx, s);
@@ -854,7 +854,7 @@ function activityFeed(ctx: ProjectContext, p: ProjectLink): Html | '' {
   if (!events.length) return '';
   const items = events.map((e) => {
     const t = tell(ctx, p, e);
-    return html`<li class="tl">${t.agent ? agentAvatar(e.actor, 'xs') : html`<span class="tl-mark" aria-hidden="true">${icon(t.glyph)}</span>`}<div class="tl-body"><span class="tl-line"><strong>${t.who}</strong> <span>${t.sentence}</span></span>${t.title ? html` <span class="tl-title">${t.title}</span>` : ''}</div><span class="tl-when">${time(e.createdAt)}</span></li>`;
+    return html`<li class="tl">${t.agent ? agentAvatar(e.actor, 'xs') : html`<span class="tl-mark" aria-hidden="true">${icon(t.glyph)}</span>`}<div class="tl-body"><span class="tl-line"><strong>${M().common.actor(t.who)}</strong> <span>${t.sentence}</span></span>${t.title ? html` <span class="tl-title">${t.title}</span>` : ''}</div><span class="tl-when">${time(e.createdAt)}</span></li>`;
   });
   return html`<section class="feed"><div class="section-head"><h2>${mm.overview.feedTitle}</h2><a href="${page(p, 'journal')}">${mm.sub.journal}</a></div><ol class="timeline">${items}</ol></section>`;
 }
@@ -997,7 +997,7 @@ ${chips.length ? html`<p class="chips">${chips}${chips.length > 1 ? html`<a clas
     'tasks',
     m.tabs.tasks,
     html`${filters}<div class="board">${cols}</div>`,
-    { sub: html`${m.about.tasks} <span class="nowrap">${m.tasks.sub(board.matching - (done?.total ?? 0), done?.total ?? 0)}.</span>` },
+    { sub: html`${m.about.tasks} <span class="nowrap">${m.tasks.sub(board.matching - (done?.total ?? 0), done?.total ?? 0)}${M().common.stop}</span>` },
   );
 }
 

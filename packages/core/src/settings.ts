@@ -5,18 +5,23 @@ import { z } from 'zod';
 import { projectbrainHome, withFileLock } from './registry.js';
 
 /**
- * Personal settings for this machine, in `~/.projectbrain/config.json`: the interface language
- * and the dashboard's theme and color. They hold no project data. English is the source language; agent-facing
+ * Personal settings for this machine, in `~/.projectbrain/config.json`: the interface language,
+ * the dashboard's theme and color, and whether it may ask npm for new versions. They hold no project data. English is the source language; agent-facing
  * text (MCP tool descriptions, the context for agents) always stays English.
  */
 
-export const LANGUAGES = ['en', 'tr'] as const;
+/** Languages of the dashboard. The terminal has English and Turkish and stays English in the others. */
+export const LANGUAGES = ['en', 'tr', 'es', 'pt', 'de', 'fr', 'ru', 'zh', 'ja', 'ko'] as const;
 export type Language = (typeof LANGUAGES)[number];
 export const THEMES = ['auto', 'light', 'dark'] as const;
 export type Theme = (typeof THEMES)[number];
 /** The color of the dashboard's dark plates; the first is the default. */
 export const COLORS = ['pine', 'emerald', 'forest', 'petrol', 'midnight', 'plum', 'graphite'] as const;
 export type Color = (typeof COLORS)[number];
+
+/** Whether the dashboard may ask npm once a day for a newer version (updates.ts). Not set: it asks the person first. */
+export const UPDATES = ['on', 'off'] as const;
+export type Updates = (typeof UPDATES)[number];
 
 export const SETTINGS_FILE = 'config.json';
 
@@ -25,13 +30,14 @@ const SettingsSchema = z
     language: z.enum(LANGUAGES).optional(),
     theme: z.enum(THEMES).optional(),
     color: z.enum(COLORS).optional(),
+    updates: z.enum(UPDATES).optional(),
   })
   .strict();
 export type Settings = z.infer<typeof SettingsSchema>;
-export const SETTING_KEYS = ['language', 'theme', 'color'] as const;
+export const SETTING_KEYS = ['language', 'theme', 'color', 'updates'] as const;
 export type SettingKey = (typeof SETTING_KEYS)[number];
 /** The values each setting takes. */
-export const SETTING_VALUES: Record<SettingKey, readonly string[]> = { language: LANGUAGES, theme: THEMES, color: COLORS };
+export const SETTING_VALUES: Record<SettingKey, readonly string[]> = { language: LANGUAGES, theme: THEMES, color: COLORS, updates: UPDATES };
 
 const FileSchema = z.object({ format: z.literal('projectbrain-config'), version: z.literal(1), settings: SettingsSchema }).strict();
 

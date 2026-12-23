@@ -94,13 +94,23 @@ describe('terminal language', () => {
     });
     afterEach(() => removeDir(root));
 
-    const runIn = async (args: string[]) => {
+    const runIn = async (args: string[], language: Io['language'] = 'tr') => {
       let stdout = '';
       let stderr = '';
-      const io: Io = { cwd: root, out: (t) => (stdout += t), err: (t) => (stderr += t), prompter: nonInteractive, language: 'tr' };
+      const io: Io = { cwd: root, out: (t) => (stdout += t), err: (t) => (stderr += t), prompter: nonInteractive, language };
       const code = await main(args, io);
       return { code, stdout, stderr };
     };
+
+    it('is English in a language only the dashboard has', async () => {
+      const german = await runIn(['status'], 'de');
+      expect(german.code).toBe(0);
+      // Every status looks at the project again, so only the time of that look may differ.
+      const text = (out: string): string => out.replace(/Last check: \S+/, 'Last check: -');
+      expect(text(german.stdout)).toBe(text((await runIn(['status'], 'en')).stdout));
+      expect(german.stdout).toContain('Last check: ');
+      expect((await runIn(['status', '--nope'], 'de')).stderr).toContain("unknown option '--nope'");
+    });
 
     it('speaks the setting language to people: messages, help and command-line errors', async () => {
       const status = await runIn(['status']);

@@ -14,7 +14,8 @@ import { TR, TR_CORE, TR_RECORDS } from './i18n-tr.js';
  * hook, the context and the MCP server get core's English text as it is.
  */
 
-type Catalogs = Readonly<Record<Exclude<Language, 'en'>, Readonly<Record<string, string>>>>;
+/** Only some languages of the dashboard have a terminal catalog; the terminal is English in the others. */
+type Catalogs = Readonly<Partial<Record<Language, Readonly<Record<string, string>>>>>;
 
 /** The terminal's own messages (tx) and help texts. */
 export const CLI_CATALOGS: Catalogs = { tr: TR };
@@ -30,14 +31,14 @@ export const RECORD_CATALOGS: Catalogs = { tr: TR_RECORDS };
 let current: Language = 'en';
 
 export function useCliLanguage(language: Language): void {
-  current = language;
+  current = language in CLI_CATALOGS ? language : 'en';
 }
 
 export const cliLanguage = (): Language => current;
 
 /** Translates text known only at run time, such as help descriptions. */
 export function translate(source: string): string {
-  return current === 'en' ? source : (CLI_CATALOGS[current][source] ?? source);
+  return current === 'en' ? source : (CLI_CATALOGS[current]?.[source] ?? source);
 }
 
 /** Placeholders whose value is itself a list of core messages joined with "; " (gate conditions). */
@@ -53,11 +54,11 @@ interface Pattern {
 const patterns = new Map<Language, Pattern[]>();
 
 /** Every core template with placeholders as a pattern, the most specific (longest literal text) first. */
-function patternsFor(language: Exclude<Language, 'en'>): Pattern[] {
+function patternsFor(language: Language): Pattern[] {
   const cached = patterns.get(language);
   if (cached) return cached;
   const list: Pattern[] = [];
-  for (const [source, target] of Object.entries(CORE_CATALOGS[language])) {
+  for (const [source, target] of Object.entries(CORE_CATALOGS[language] ?? {})) {
     const keys = [...source.matchAll(/\{(\w+)\}/g)].map((m) => m[1]!);
     if (keys.length === 0 || new Set(keys).size !== keys.length) continue;
     const parts = source.split(/\{\w+\}/);
@@ -75,7 +76,7 @@ function patternsFor(language: Exclude<Language, 'en'>): Pattern[] {
  */
 export function translateText(text: string): string {
   if (current === 'en') return text;
-  const exact = CORE_CATALOGS[current][text];
+  const exact = CORE_CATALOGS[current]?.[text];
   if (exact !== undefined) return exact;
   for (const p of patternsFor(current)) {
     const m = p.regex.exec(text);

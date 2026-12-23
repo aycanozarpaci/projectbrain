@@ -81,6 +81,8 @@ export async function askAboutForeignProject(io: Io, root: string): Promise<void
   };
   const marked = (entries: Entry[]) => markedRows(entries, io.columns ?? DEFAULT_COLUMNS, paint(io.color).dim);
   const content = f.sections.map(({ table, rows }) => ({ title: `${titles[table]} (${rows.length})`, rows: marked(rows.map((r) => ({ text: `- [${inline(r.label)}] ${r.texts.join('\n')}` }))) }));
+  // First, because the binding records stand last, next to the question.
+  if (f.otherTexts.length > 0) content.unshift({ title: `${tx('Names, file paths and other short texts')} (${f.otherTexts.length})`, rows: marked(f.otherTexts.map((o) => ({ text: `- [${o.columns.join(', ')}] ${o.text}` }))) });
   const confirmation = await confirmHuman(
     io,
     [

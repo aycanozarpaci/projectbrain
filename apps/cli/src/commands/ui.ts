@@ -1,5 +1,5 @@
 import type { Command } from 'commander';
-import { watchCode } from '@projectbrain/core';
+import { watchCode, watchUpdates } from '@projectbrain/core';
 import { approve, reject } from '@projectbrain/core/trusted';
 import { DEFAULT_UI_PORT, newSignInToken, startUiServer, type UiApprovals } from '@projectbrain/web';
 import { PbError } from '@projectbrain/shared';
@@ -34,7 +34,7 @@ export function registerUiCommand(program: Command, io: Io, waitForStop: () => P
       }
       let ui: Awaited<ReturnType<typeof startUiServer>>;
       try {
-        ui = await startUiServer({ port: opts.port, approvals, cliBin: CLI_BIN, version: program.version(), outdated: watchCode(CLI_BIN).outdated });
+        ui = await startUiServer({ port: opts.port, approvals, cliBin: CLI_BIN, version: program.version(), outdated: watchCode(CLI_BIN).outdated, updates: watchUpdates(program.version() ?? '') });
       } catch (err) {
         const code = (err as { code?: string }).code;
         if (code === 'EADDRINUSE') throw new PbError('VALIDATION', tx('port {port} is already in use; is the dashboard already running? Try --port <another>.', { port: opts.port }));

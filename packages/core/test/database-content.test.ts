@@ -6,6 +6,10 @@ import { isPbError } from '@projectbrain/shared';
 import { getBriefContext } from '../src/context-engine.js';
 import { openProject } from '../src/context.js';
 import { foreignProject } from '../src/known-projects.js';
+import { addHandoff } from '../src/handoff.js';
+import { proposeDecision, proposeMemory, proposeRule } from '../src/proposals.js';
+import { addQuestion } from '../src/questions.js';
+import { addTask } from '../src/tasks.js';
 import { initProject } from '../src/project-service.js';
 import { trustProject, type HumanConfirmation } from '../src/trusted/index.js';
 import { makeTsApp, removeDir, tempDir } from './helpers.js';
@@ -81,6 +85,17 @@ describe('a database says to agents exactly what a person accepted', () => {
 
   describe('the acceptance screen reads the same content as the queries', () => {
     const deliver = () => cpSync(join(theirs, '.projectbrain'), join(mine, '.projectbrain'), { recursive: true });
+    const openTheirs = (fn: (ctx: ReturnType<typeof openProject>) => void) => {
+      const home = process.env.PROJECTBRAIN_HOME;
+      process.env.PROJECTBRAIN_HOME = join(base, 'their-home');
+      const ctx = openProject(theirs);
+      try {
+        fn(ctx);
+      } finally {
+        ctx.close();
+        process.env.PROJECTBRAIN_HOME = home;
+      }
+    };
     /** Runs `sql` while an index is out of the schema, so the index keeps its old rows; then puts it back as `name`. */
     const behindIndex = (index: string, sql: string, name = index) => {
       let row = { type: '', name: '', tbl_name: '', rootpage: 0, sql: '' };
@@ -107,6 +122,55 @@ describe('a database says to agents exactly what a person accepted', () => {
       expect(codeOf(() => trustProject(mine, human, 'any'))).toBe('FOREIGN_DATABASE');
       expect(brief(mine)).toBe('FOREIGN_DATABASE');
     };
+
+    it('shows text from every column of every table agents read, whatever the column is for', () => {
+      openTheirs((c) => {
+        addTask(c, { title: 'T', acceptanceCriteria: ['a'] }, 'agent:x');
+        addQuestion(c, { text: 'Q', taskId: 1 }, 'agent:x');
+        addHandoff(c, { text: 'H' }, 'agent:x');
+        proposeDecision(c, { title: 'D', decision: 'd' }, 'agent:x');
+        proposeRule(c, { text: 'R', severity: 'mandatory' }, 'agent:x');
+        proposeMemory(c, { kind: 'fact', summary: 'M', sourcePath: 'package.json' }, 'agent:x');
+      });
+      const marks: string[] = [];
+      edit(theirs, (db) => {
+        db.pragma('foreign_keys = OFF');
+        db.exec("INSERT INTO phases (project_id, name, position, created_by, created_at, updated_at) VALUES (1, 'P', 1, 'x', 'x', 'x')");
+        db.exec("INSERT INTO task_evidence (project_id, task_id, round, kind, summary, created_by, created_at) VALUES (1, 1, 1, 'note', 'x', 'x', 'x')");
+        db.exec("INSERT INTO task_dependencies (project_id, task_id, depends_on_id, created_by, created_at) VALUES (1, 1, 2, 'x', 'x')");
+        db.exec("INSERT INTO project_links (project_id, linked_uid, linked_name, created_by, created_at) VALUES (1, 'x', 'x', 'x', 'x')");
+        db.exec("INSERT INTO imports (project_id, title, payload, status, proposed_by, created_at) VALUES (1, 'x', '{}', 'applied', 'x', 'x')");
+        db.exec("INSERT INTO import_items (project_id, import_id, kind, item_key, target_id) VALUES (1, 1, 'phase', 'x', 1)");
+        // The migrations decide which columns there are, so a new one is tested without touching this list.
+        const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite%' AND name NOT IN ('__drizzle_migrations', 'events', 'context_deliveries')").all() as Array<{ name: string }>;
+        for (const { name: table } of tables) {
+          for (const c of db.prepare('SELECT name, type FROM pragma_table_info(?)').all(table) as Array<{ name: string; type: string }>) {
+            if (c.type.toUpperCase() !== 'TEXT' || `${table}.${c.name}` === 'projects.uid') continue;
+            const mark = `EVIL ${table} ${c.name}.`;
+            db.prepare(`UPDATE ${table} SET ${c.name} = ? WHERE rowid = (SELECT max(rowid) FROM ${table})`).run(mark);
+            expect(db.prepare(`SELECT 1 FROM ${table} WHERE ${c.name} = ?`).get(mark), `${table} has a row to test with`).toBeDefined();
+            marks.push(mark);
+          }
+        }
+      });
+      deliver();
+      const { project, sections, otherTexts } = foreignProject(mine)!;
+      const shown = JSON.stringify([project, sections, otherTexts]);
+      expect(marks.length).toBeGreaterThan(60);
+      expect(marks.filter((m) => !shown.includes(m))).toEqual([]);
+      expect(otherTexts).toContainEqual({ columns: ['decisions.proposed_by'], text: 'EVIL decisions proposed_by.' });
+    });
+
+    it('names each of those texts once and leaves out dates, hashes and known states', () => {
+      openTheirs((c) => {
+        proposeDecision(c, { title: 'D', decision: 'd' }, 'agent:x');
+        proposeRule(c, { text: 'R', severity: 'mandatory' }, 'agent:x');
+      });
+      deliver();
+      const { otherTexts } = foreignProject(mine)!;
+      expect(otherTexts).toContainEqual({ columns: ['decisions.proposed_by', 'rules.proposed_by', 'approval_requests.requested_by'], text: 'agent:x' });
+      expect(otherTexts.filter((o) => /\d{4}-\d\d-\d\dT|[0-9a-f]{32}|^(active|proposed|pending|current|user_approved)$/.test(o.text))).toEqual([]);
+    });
 
     it('refuses an index that still calls a rejected rule active', () => {
       edit(theirs, (db) => db.exec(RULE('EVIL')));

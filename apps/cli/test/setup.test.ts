@@ -233,6 +233,12 @@ describe('finding Claude Code', () => {
     symlinkSync(repo, link, 'junction');
     expect(programFolders(repo, [link, join(link, 'node_modules/.bin')].join(delimiter)).filter((f) => f.startsWith(link))).toEqual([]);
     expect(programFolders(link, join(repo, 'node_modules/.bin')).filter((f) => f.startsWith(repo))).toEqual([]);
+    // So is a folder in it that links to somewhere else, or whose name starts with two dots.
+    mkdirSync(outside, { recursive: true });
+    mkdirSync(join(repo, '..bin'));
+    symlinkSync(outside, join(repo, 'tools'), 'junction');
+    const inRepo = [join(repo, 'tools'), join(link, 'tools'), join(repo, '..bin')];
+    expect(programFolders(repo, inRepo.join(delimiter)).filter((f) => inRepo.includes(f))).toEqual([]);
   });
 
   it('starts the program behind npm\'s command file directly, without a shell', () => {

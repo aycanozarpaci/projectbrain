@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { accessSync, constants, existsSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { delimiter, isAbsolute, join, relative } from 'node:path';
+import { delimiter, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { CLAUDE_REMOVE_ARGS, claudeAddArgs, claudeConfigFile, type AgentName } from '@projectbrain/core';
 
 // Besides open-browser.ts the only place in ProjectBrain that starts a process (see the boundaries
@@ -51,10 +51,12 @@ const realFolder = (dir: string): string => {
 /** Absolute folders of PATH outside the repository, so a program someone put into it is never run. */
 export function programFolders(repoRoot: string, path = process.env.PATH ?? ''): string[] {
   const repo = realFolder(repoRoot);
-  const outside = (dir: string) => {
-    const rel = relative(repo, realFolder(dir));
-    return rel !== '' && (rel.startsWith('..') || isAbsolute(rel));
+  const inside = (dir: string) => {
+    const rel = relative(repo, dir);
+    return rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
   };
+  // Every folder on the way counts: one inside the repository may itself be a link to somewhere else.
+  const outside = (dir: string): boolean => !inside(realFolder(dir)) && (dirname(dir) === dir || outside(dirname(dir)));
   const home = homedir();
   // Where installers put commands, for a terminal whose PATH does not have them (yet).
   const usual = [join(home, '.local', 'bin'), ...(process.platform === 'win32' ? (process.env.APPDATA ? [join(process.env.APPDATA, 'npm')] : []) : ['/usr/local/bin', '/opt/homebrew/bin'])];

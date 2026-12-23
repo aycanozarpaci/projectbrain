@@ -1,7 +1,7 @@
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
 import { homedir, hostname } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { PbError, msg } from '@projectbrain/shared';
+import { cleanText, PbError, msg } from '@projectbrain/shared';
 import { z } from 'zod';
 import { DB_FILE, findProjectRoot, PB_DIR } from './context.js';
 import { nowIso } from './util.js';
@@ -48,6 +48,8 @@ const RegistryFileSchema = z
 export type RegisteredProject = z.infer<typeof RegisteredProjectSchema>;
 
 export interface ListedProject extends RegisteredProject {
+  /** What the dashboard calls the project: the name a person gave it, else `name`. */
+  title: string;
   /** The root still holds a ProjectBrain database. */
   available: boolean;
 }
@@ -220,12 +222,63 @@ export function registerProject(project: { uid: string; name: string; root: stri
 const hasDatabase = (root: string) => existsSync(join(root, PB_DIR, DB_FILE));
 
 export function listRegisteredProjects(home = projectbrainHome()): ListedProject[] {
-  return readRegistry(home).map((p) => ({ ...p, available: hasDatabase(p.root) }));
+  const titles = titlesOrNone(home);
+  return readRegistry(home).map((p) => ({ ...p, title: titles[p.uid] ?? p.name, available: hasDatabase(p.root) }));
 }
 
 /**
- * Finds a project by registered name (case-insensitive), uid, uid prefix (6+ characters) or
- * path. Returns the project root. An ambiguous name is an error that lists the candidates.
+ * Names people gave their projects, by uid, in a file of their own: the name in the registry is
+ * the folder's, which agents pass in tool calls and older versions rely on, so it stays as it is.
+ */
+export const TITLES_FILE = 'names.json';
+export const titlesPath = (home = projectbrainHome()): string => join(home, TITLES_FILE);
+export const MAX_TITLE = 60;
+
+const TitleSchema = z.string().min(1).max(MAX_TITLE);
+const TitlesFileSchema = z.object({ format: z.literal('projectbrain-names'), version: z.literal(1), names: z.record(z.string().regex(UID), TitleSchema) }).strict();
+
+function readTitles(home: string): Record<string, string> {
+  const file = titlesPath(home);
+  if (!existsSync(file)) return {};
+  let reason: string;
+  try {
+    const parsed = TitlesFileSchema.safeParse(JSON.parse(readFileSync(file, 'utf8')));
+    if (parsed.success) return parsed.data.names;
+    reason = parsed.error.issues[0]?.message ?? 'invalid';
+  } catch (err) {
+    reason = err instanceof Error ? err.message : String(err);
+  }
+  throw new PbError('VALIDATION', msg('{file} does not hold project names ({reason}); fix or delete it. It was not changed.', { file, reason }));
+}
+
+/** A broken file must not hide the projects: they show under their own names. */
+function titlesOrNone(home: string): Record<string, string> {
+  try {
+    return readTitles(home);
+  } catch {
+    return {};
+  }
+}
+
+/** Sets the name the dashboard shows for a project; null or a blank one goes back to its own name. */
+export function setProjectTitle(uid: string, title: string | null, home = projectbrainHome()): ListedProject {
+  const wanted = cleanText(title ?? '').replace(/\s+/g, ' ').trim();
+  if (wanted.length > MAX_TITLE) throw new PbError('VALIDATION', msg('the name is too long; at most {max} characters', { max: MAX_TITLE }));
+  const entry = listRegisteredProjects(home).find((p) => p.uid === uid);
+  if (entry === undefined) throw new PbError('NOT_FOUND', msg('no registered project has the uid {uid}', { uid }));
+  const file = titlesPath(home);
+  withFileLock(file, () => {
+    const names = { ...readTitles(home) };
+    if (wanted === '' || wanted === entry.name) delete names[uid];
+    else names[uid] = wanted;
+    replaceFile(file, `${JSON.stringify({ format: 'projectbrain-names', version: 1, names }, null, 2)}\n`);
+  });
+  return { ...entry, title: wanted === '' ? entry.name : wanted };
+}
+
+/**
+ * Finds a project by registered name (case-insensitive), the name a person gave it, uid, uid
+ * prefix (6+ characters) or path. Returns the project root. An ambiguous name is an error that lists the candidates.
  */
 export function resolveProjectRef(ref: string, cwd: string, home = projectbrainHome()): { root: string; entry: RegisteredProject | null } {
   const wanted = ref.trim();
@@ -236,7 +289,10 @@ export function resolveProjectRef(ref: string, cwd: string, home = projectbrainH
   const byUid = projects.filter((p) => p.uid === lower || (lower.length >= 6 && /^[0-9a-f]+$/.test(lower) && p.uid.startsWith(lower)));
   if (byUid.length === 1) return { root: byUid[0]!.root, entry: byUid[0]! };
 
-  const byName = projects.filter((p) => p.name.toLowerCase() === lower);
+  // A given name never takes the place of a project that is really called so.
+  const ownName = projects.filter((p) => p.name.toLowerCase() === lower);
+  const titles = titlesOrNone(home);
+  const byName = ownName.length > 0 ? ownName : projects.filter((p) => titles[p.uid]?.toLowerCase() === lower);
   if (byName.length === 1) return { root: byName[0]!.root, entry: byName[0]! };
   if (byName.length > 1) {
     throw new PbError(

@@ -34,6 +34,7 @@ export * from './claude-registration.js';
 export * from './code-stamp.js';
 export * from './agent-setup.js';
 export * from './registry.js';
+export * from './project-icon.js';
 export { foreignProject, type ForeignProject } from './known-projects.js';
 export * from './links.js';
 export * from './savings.js';

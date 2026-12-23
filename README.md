@@ -109,6 +109,8 @@ The dashboard comes in light and dark themes, in seven colors and in ten languag
 
 With the **Live** button on, a page updates itself the moment an agent changes something. Only what changed is replaced, so the page stays where you are reading; new cards gather on the board in front of you. It waits while you decide or answer something.
 
+**A name and an icon for each project.** Projects start with their folder name and its first letter. The pencil next to the name changes what the dashboard shows. For the icon, "Icon from your agent" on the overview gives you a ready message: send it to Claude or Codex, and it draws an icon that fits the project and saves it as `.projectbrain/icon.svg`. The icon then appears in the bar on the left.
+
 ![The dashboard in six more colors: emerald, forest, petrol, midnight blue, plum and graphite](docs/screenshots/colors.png)
 
 ## Command guide
@@ -206,6 +208,7 @@ Each repository gets its own server registration, so an agent sees only the proj
 ```sh
 projectbrain projects                     # every project on this machine, with what waits for you
 projectbrain projects add ../other-repo   # register an existing project (init does it too)
+projectbrain projects rename other-repo "My shop"   # the name the dashboard shows
 projectbrain projects forget other-repo   # remove the entry; the project's database is untouched
 projectbrain links add other-repo         # agents here also see other-repo's active decisions and rules
 ```

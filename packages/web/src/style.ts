@@ -106,6 +106,7 @@ nav.rail { position: sticky; top: var(--gap); z-index: 6; height: calc(100vh - 2
 .rail-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; justify-items: center; }
 .rail-list a { position: relative; display: block; border-radius: 14px; }
 .rail-list a .av { filter: saturate(1.5) brightness(1.12); box-shadow: 0 1px 0 rgba(255, 255, 255, .3) inset, 0 8px 16px -8px #000; transition: opacity .15s, transform .15s; }
+.rail-list a .av.pic { filter: none; }
 .rail-list a:hover .av { transform: translateY(-1px); }
 .rail-list a.current .av { box-shadow: 0 1px 0 rgba(255, 255, 255, .35) inset, 0 0 0 2px #0f3027, 0 0 0 4px var(--on-night); }
 .rail-list a.missing .av { opacity: .35; }
@@ -134,6 +135,8 @@ nav.rail :focus-visible, .pnav :focus-visible, .hero :focus-visible, .mast :focu
 .c0, .c1, .c2, .c3, .c4, .c5, .c6, .c7 { color: var(--ink); }
 .badge { display: inline-block; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--signal); color: var(--on-signal); font-size: 12px; font-weight: 600; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; }
 /* Agents with a known brand show its mark (brands.ts) in a tile of the brand colour. */
+.av.pic { overflow: hidden; background: none; }
+.av.pic img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .av.brand { background: var(--b, #20242c); }
 .av.brand svg { width: 58%; height: 58%; }
 .brand-claude { --b: #d97757; } .brand-codex { --b: #0d0f14; } .brand-cursor { --b: #000000; } .brand-gemini { --b: linear-gradient(135deg, #4c8df6, #9b72f2); }
@@ -154,6 +157,11 @@ nav.rail :focus-visible, .pnav :focus-visible, .hero :focus-visible, .mast :focu
 .pnav a { text-decoration: none; }
 .pnav-head { display: flex; align-items: center; gap: 10px; padding: 2px 10px 14px; margin: 0; border-radius: 10px; color: var(--on-night); }
 .pnav-head .av { display: none; }
+.pnav-top { display: flex; align-items: flex-start; }
+.pnav-top .pnav-head { flex: 1; min-width: 0; }
+.pnav-edit { display: inline-flex; padding: 7px; border-radius: 8px; color: var(--on-night-2); }
+.pnav-edit:hover { background: rgba(255, 255, 255, .1); color: var(--on-night); }
+.pnav-edit svg.i { width: 15px; height: 15px; }
 .pnav-name { display: grid; min-width: 0; }
 .pnav-name strong { font-size: 21px; font-weight: 700; letter-spacing: -.035em; line-height: 1.25; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pnav-name span { color: var(--on-night-2); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -904,6 +912,16 @@ dialog.alert textarea { display: block; width: 100%; font: inherit; padding: 8px
 .alert-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
 .alert-actions .grow { flex: 1; }
 
+/* ---- The project's name and icon ---- */
+.look { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 16px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+.look .av { width: 48px; height: 48px; border-radius: 14px; font-size: 20px; }
+.look strong { flex: 1 1 160px; min-width: 0; font-size: 16px; overflow-wrap: anywhere; }
+.look-now { display: flex; align-items: center; gap: 14px; margin: 0 0 16px; }
+.look-now .av { width: 72px; height: 72px; border-radius: 20px; font-size: 30px; }
+.look-now p { margin: 0; }
+dialog.alert input[type="text"] { display: block; width: 100%; height: 40px; font: inherit; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--panel); color: var(--ink); }
+dialog.alert.wizard pre.message { white-space: pre-wrap; overflow-wrap: anywhere; font-family: inherit; line-height: 1.5; user-select: all; cursor: pointer; }
+
 /* ---- Connect wizard (a dialog over the overview; every step is its own page) ---- */
 dialog.alert.wizard { width: min(660px, calc(100vw - 32px)); }
 .wizard-head { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
@@ -973,7 +991,7 @@ ${BRAIN_STYLE}
   .content, .frame > .note { grid-column: 1; }
   .pnav { grid-row: auto; position: static; display: block; width: auto; height: auto; margin: 0; padding: 0; border-radius: 0 0 22px 22px; }
   .pnav-plate { display: block; height: auto; padding: 8px 8px 0; border-radius: 22px; }
-  .pnav-head, .pnav-label, .pnav-spot { display: none; }
+  .pnav-top, .pnav-label, .pnav-spot { display: none; }
   .pnav-list { display: flex; gap: 2px; margin: 0; overflow-x: auto; padding: 0 0 8px; scrollbar-width: none; }
   .pnav-list ul { display: flex; gap: 2px; }
   .pnav li a { height: 42px; padding: 0 12px 0 6px; white-space: nowrap; }

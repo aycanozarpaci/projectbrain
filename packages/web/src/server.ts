@@ -17,6 +17,8 @@ import {
   listLinks,
   listRegisteredProjects,
   openProject,
+  projectIcon,
+  setProjectTitle,
   projectbrainHome,
   readSettingsOrDefaults,
   THEMES,
@@ -53,6 +55,9 @@ import {
   phasePage,
   phasesPage,
   connectWizard,
+  iconDialog,
+  nameDialog,
+  parseLook,
   parseConnect,
   parseSection,
   type ConnectEnv,
@@ -145,6 +150,9 @@ export function securityHeaders(_approvals: boolean): Record<string, string> {
   };
 }
 
+/** For a project's icon opened on its own: a file from the project folder, which may draw but do nothing else. */
+const ICON_POLICY = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; sandbox";
+
 /** The headers of a read-only dashboard (approvals off). */
 export const SECURITY_HEADERS = securityHeaders(false);
 
@@ -224,14 +232,20 @@ function projectLinks(home: string): ProjectLink[] {
   const listed = listRegisteredProjects(home);
   const nameCount = new Map<string, number>();
   for (const p of listed) nameCount.set(p.name.toLowerCase(), (nameCount.get(p.name.toLowerCase()) ?? 0) + 1);
-  return listed.map((p) => ({
-    uid: p.uid,
-    name: p.name,
-    root: p.root,
-    available: p.available,
-    cli: nameCount.get(p.name.toLowerCase()) === 1 ? p.name : p.uid.slice(0, 8),
-    pending: null,
-  }));
+  return listed
+    .map((p) => {
+      const found = p.available ? projectIcon(p.root) : null;
+      return {
+        uid: p.uid,
+        name: p.title,
+        icon: found === null || found === 'unusable' ? null : `/p/${p.uid}/icon?v=${found.version}`,
+        root: p.root,
+        available: p.available,
+        cli: nameCount.get(p.name.toLowerCase()) === 1 ? p.name : p.uid.slice(0, 8),
+        pending: null,
+      };
+    })
+    .sort((a, b) => a.name.localeCompare(b.name, M().lang) || a.root.localeCompare(b.root));
 }
 
 function withOpen<T>(root: string, fn: (ctx: ProjectContext) => T): T {
@@ -388,11 +402,12 @@ export function createUiServer(opts: UiOptions = {}): Server {
       settingsFile: settingsPath(home),
       claudeConfig: connectEnv.claudeConfig,
       projects: () => all.map((p) => {
-        if (!p.available) return { name: p.name, uid: p.uid, root: p.root, db: null };
+        const who = { name: p.name, uid: p.uid, icon: p.icon, root: p.root };
+        if (!p.available) return { ...who, db: null };
         try {
-          return { name: p.name, uid: p.uid, root: p.root, db: withOpen(p.root, databaseInfo) };
+          return { ...who, db: withOpen(p.root, databaseInfo) };
         } catch {
-          return { name: p.name, uid: p.uid, root: p.root, db: null };
+          return { ...who, db: null };
         }
       }),
     };
@@ -422,11 +437,13 @@ export function createUiServer(opts: UiOptions = {}): Server {
     const [, , tab = '', item] = segments;
     const panel = panelFor(session);
     // An update would throw away a half-made selection or an open dialog, so live refresh waits;
-    // and a page that decides something runs no script.
-    const deciding = panel?.signedIn === true && (((p.pending ?? 0) > 0 && (tab === '' || tab === 'approvals')) || tab === 'questions');
+    // and a page that decides something runs no script. A live overview links to the decisions instead.
+    const deciding = panel?.signedIn === true && (((p.pending ?? 0) > 0 && ((tab === '' && !prefs.live) || tab === 'approvals')) || tab === 'questions');
+    const look = tab === '' ? parseLook(url.searchParams.get('look')) : null;
+    const naming = look === 'name' && panel?.signedIn === true;
     const connect = tab === '' ? parseConnect(url.searchParams) : null;
     // The wizard's first step is a form: a reload would undo the person's choice.
-    if (deciding || url.searchParams.has('failed') || connect?.step === 1) useView({ path: `${url.pathname}${url.search}`, live: prefs.live, held: true, folded: prefs.folded });
+    if (deciding || naming || url.searchParams.has('failed') || connect?.step === 1) useView({ path: `${url.pathname}${url.search}`, live: prefs.live, held: true, folded: prefs.folded });
     const flash = (() => {
       const done = url.searchParams.get('done');
       if (done) return html`<div class="card flash" role="status">${done}</div>`;
@@ -440,8 +457,11 @@ export function createUiServer(opts: UiOptions = {}): Server {
             ctx,
             p,
             panel,
-            listLinks(ctx, home).map((l) => ({ ...l, href: all.some((x) => x.uid === l.uid) ? `/p/${l.uid}` : null })),
-            connect ? connectWizard(ctx, p, connect, connectEnv) : undefined,
+            listLinks(ctx, home).map((l) => {
+              const there = all.find((x) => x.uid === l.uid);
+              return { ...l, name: there?.name ?? l.name, href: there ? `/p/${l.uid}` : null };
+            }),
+            connect ? connectWizard(ctx, p, connect, connectEnv) : look === 'name' ? nameDialog(p, ctx.projectName, naming) : look === 'icon' ? iconDialog(p, projectIcon(p.root)) : undefined,
             since,
           );
         case 'tasks':
@@ -512,6 +532,21 @@ export function createUiServer(opts: UiOptions = {}): Server {
     // The person just said yes, so the page they come back to can already have the answer.
     await opts.updates?.look();
     redirect(res, safeBack(posted.form.get('back')));
+  }
+
+  /** POST /p/<uid>/name from a signed-in session: what the dashboard calls the project; blank goes back to the folder's name. */
+  async function handleName(req: IncomingMessage, res: ServerResponse, url: URL, port: number): Promise<void> {
+    const posted = await signedForm(req, res, port);
+    if (posted === null) return;
+    const uid = url.pathname.split('/')[2] ?? '';
+    try {
+      setProjectTitle(uid, posted.form.get('name'), home);
+    } catch (err) {
+      const status = isPbError(err) ? (err.code === 'NOT_FOUND' ? 404 : 400) : 500;
+      refuse(res)(status, err instanceof Error ? err.message : String(err));
+      return;
+    }
+    redirect(res, `/p/${uid}`);
   }
 
   const refuse = (res: ServerResponse) => (status: number, message: string): null => {
@@ -704,6 +739,10 @@ export function createUiServer(opts: UiOptions = {}): Server {
       await handleAnswer(req, res, url, port);
       return;
     }
+    if (req.method === 'POST' && approvals !== undefined && /^\/p\/[0-9a-f]{32}\/name$/.test(url.pathname)) {
+      await handleName(req, res, url, port);
+      return;
+    }
     if (req.method === 'POST' && approvals !== undefined && url.pathname === '/settings/updates') {
       await handleUpdates(req, res, port);
       return;
@@ -723,6 +762,14 @@ export function createUiServer(opts: UiOptions = {}): Server {
       const file = fontFile(Number(font[1]));
       if (file) send(res, 200, 'font/woff2', file, head, { 'Cache-Control': 'public, max-age=604800, immutable' });
       else send(res, 404, 'text/plain; charset=utf-8', 'not found\n', head);
+      return;
+    }
+    const iconOf = /^\/p\/([0-9a-f]{32})\/icon$/.exec(url.pathname);
+    if (iconOf) {
+      const project = listRegisteredProjects(home).find((p) => p.uid === iconOf[1] && p.available);
+      const found = project === undefined ? null : projectIcon(project.root);
+      if (found === null || found === 'unusable') send(res, 404, 'text/plain; charset=utf-8', 'not found\n', head);
+      else send(res, 200, found.type, found.bytes, head, { 'Content-Security-Policy': ICON_POLICY });
       return;
     }
     if (url.pathname === '/live.js') {

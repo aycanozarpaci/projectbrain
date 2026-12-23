@@ -1,5 +1,6 @@
 import type { Command } from 'commander';
-import { findProjectRoot, forgetProject, getSummary, listRegisteredProjects, openProject, registerProject, registryPath, type ListedProject, type ProjectSummary } from '@projectbrain/core';
+import { findProjectRoot, forgetProject, getSummary, listRegisteredProjects, openProject, registerProject, registryPath, resolveProjectRef, setProjectTitle, type ListedProject, type ProjectSummary } from '@projectbrain/core';
+import { PbError, msg } from '@projectbrain/shared';
 import { emit, resolveFrom } from '../common.js';
 import { statusWord } from '../format.js';
 import { translateText, tx } from '../i18n.js';
@@ -32,7 +33,7 @@ function formatRows(list: ProjectRow[]): string {
   if (list.length === 0) return `${tx('No projects registered yet. Run "projectbrain init" in a repository, or "projectbrain projects add <dir>".')}\n`;
   const width = Math.max(...list.map((p) => p.name.length));
   const lines = list.map((p) => {
-    const head = `${p.name.padEnd(width)}  ${p.uid.slice(0, 8)}  ${p.root}`;
+    const head = `${p.name.padEnd(width)}  ${p.uid.slice(0, 8)}  ${p.root}${p.title === p.name ? '' : `  "${p.title}"`}`;
     if (!p.available) return `${head}\n    ${tx('missing: no ProjectBrain database there any more ("projectbrain projects forget {uid}" removes the entry)', { uid: p.uid.slice(0, 8) })}`;
     if (p.summary === null) return `${head}\n    ${tx('cannot open: {reason}', { reason: p.error === undefined ? tx('unknown error') : translateText(p.error) })}`;
     const s = p.summary;
@@ -72,6 +73,20 @@ export function registerProjectCommands(program: Command, io: Io): void {
       } finally {
         ctx.close();
       }
+    });
+
+  projects
+    .command('rename')
+    .description('give a project the name the dashboard shows; its folder and the name agents use stay the same')
+    .argument('<project>', 'name, uid or path')
+    .argument('[name]', 'the name to show')
+    .option('--clear', 'show the folder name again')
+    .option('--json', 'print machine-readable JSON')
+    .action((ref: string, name: string | undefined, opts: { clear?: boolean; json?: boolean }) => {
+      if ((name === undefined || name.trim() === '') === !opts.clear) throw new PbError('VALIDATION', tx('give either a name or --clear'));
+      const { root, entry } = resolveProjectRef(ref, io.cwd);
+      if (entry === null) throw new PbError('NOT_FOUND', msg('{dir} is not in the registry', { dir: root }));
+      emit(io, opts.json, setProjectTitle(entry.uid, opts.clear ? null : name!), (e) => `${tx('The dashboard shows "{name}" as "{title}".', { name: e.name, title: e.title })}\n`);
     });
 
   projects

@@ -300,11 +300,13 @@ export function answerToken(p: ProjectLink, open: QuestionView[], panel: Approva
   return panel?.signedIn === true && open.length > 0 ? panel.challenge(p, new Map(open.map((q) => [q.ref, String(q.version)]))) : null;
 }
 
-/** An open question: who asks, the question itself, what waits for it, and the place to answer it. */
-export function askCard(ctx: ProjectContext, p: ProjectLink, q: QuestionView, phase: PhaseChip, token: string | null): Html {
+/** An open question: who asks, the question itself, what waits for it, and the place to answer it (`elsewhere`: a link to it). */
+export function askCard(ctx: ProjectContext, p: ProjectLink, q: QuestionView, phase: PhaseChip, token: string | null, elsewhere = false): Html {
   const mm = M();
   const reply =
-    token === null
+    elsewhere
+      ? html`<div class="ask-answer"><a class="button primary" href="${page(p, 'questions')}#${q.ref}">${mm.hero.answer('1', true)}</a></div>`
+      : token === null
       ? html`<div class="ask-answer"><span>${mm.questions.howToAnswer}</span><code>${cmd(p, `questions answer ${q.ref} "${mm.questions.yourAnswer}"`)}</code></div>`
       : html`<form class="reply" method="post" action="${page(p, 'questions')}"><input type="hidden" name="challenge" value="${token}"><input type="hidden" name="ref" value="${q.ref}">
 <textarea name="answer" rows="3" maxlength="5000" required placeholder="${mm.ask.placeholder}" aria-label="${mm.ask.label(q.ref)}"></textarea>

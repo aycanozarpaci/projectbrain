@@ -12,7 +12,10 @@ import { icon, type IconName } from './icons.js';
 /** A registered project as the dashboard shows it. */
 export interface ProjectLink {
   uid: string;
+  /** What the pages call it: the name a person gave it, else the folder's. */
   name: string;
+  /** The address of its icon; without one its first letter is shown. */
+  icon?: string | null;
   root: string;
   available: boolean;
   /** What to pass to `projectbrain -p`: the name when it is unique, otherwise a uid prefix. */
@@ -137,7 +140,8 @@ export function avatarOf(name: string, key: string, size = ''): Html {
   const letter = [...name.trim()][0]?.toLocaleUpperCase(M().lang) ?? '?';
   return html`<span class="av av${colorIndex(key)} ${size}" aria-hidden="true">${letter}</span>`;
 }
-export const avatar = (p: ProjectLink, size = '') => avatarOf(p.name, p.uid, size);
+export const avatar = (p: Pick<ProjectLink, 'uid' | 'name' | 'icon'>, size = '') =>
+  p.icon ? html`<span class="av pic ${size}" aria-hidden="true"><img src="${p.icon}" alt=""></span>` : avatarOf(p.name, p.uid, size);
 /** Known agents (Claude, Codex, Cursor, Gemini, Copilot…) get their brand mark; others a letter. */
 export const agentAvatar = (actor: string, size = '') => {
   const brand = brandOf(agentName(actor));
@@ -351,7 +355,7 @@ export function projectPage(ctx: ProjectContext, p: ProjectLink, key: PageKey | 
   const head =
     opts.hero ?? (lobe === null ? html`<div class="page-head">${words}</div>` : html`<header class="mast k-${lobe}">${words}<div class="mast-brain">${brainView(lobe)}</div></header>`);
   return html`<aside class="pnav" aria-label="${p.name}"${inert}>
-<div class="pnav-plate"><a class="pnav-head" href="${base(p)}">${avatar(p, 'md')}<span class="pnav-name"><strong>${p.name}</strong><span title="${p.root}">${shortPath(p.root)}</span></span></a>
+<div class="pnav-plate"><div class="pnav-top"><a class="pnav-head" href="${base(p)}">${avatar(p, 'md')}<span class="pnav-name"><strong title="${p.name}">${p.name}</strong><span title="${p.root}">${shortPath(p.root)}</span></span></a><a class="pnav-edit" href="${base(p)}?look=name" title="${m.look.rename}" aria-label="${m.look.rename}">${icon('pencil')}</a></div>
 <nav class="pnav-list" aria-label="${p.name}">${groups}</nav>${savingsSpot(ctx, p)}</div></aside>
 <main class="content"${inert}>
 <header class="topbar">${crumbs([[m.nav.projects, '/'], [p.name, base(p)], ...trail])}

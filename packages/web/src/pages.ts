@@ -21,6 +21,8 @@ import {
   phaseTasks,
   readAgentSetup,
   readClaudeConfig,
+  ICON_FILES,
+  MAX_TITLE,
   recapSince,
   runDoctor,
   samePath,
@@ -36,6 +38,7 @@ import {
   type AgentActivity,
   type ApprovalDetail,
   type LinkView,
+  type ProjectIcon,
   type ProjectContext,
   type ProjectSummary,
   type TaskStep,
@@ -584,15 +587,16 @@ function reviewHint(p: ProjectLink, pending: ApprovalView[], panel?: ApprovalPan
 
 /**
  * What waits for a decision. Signed in: one form for the whole list, so a person can approve one
- * request, a selection or all of them at once. Otherwise a plain list with the terminal command.
+ * request, a selection or all of them at once. Otherwise a plain list with the terminal command,
+ * or with a link to the page that has the form (`elsewhere`).
  */
-function decisionCard(ctx: ProjectContext, p: ProjectLink, pending: ApprovalView[], panel: ApprovalPanel | undefined, full = false): Html {
+function decisionCard(ctx: ProjectContext, p: ProjectLink, pending: ApprovalView[], panel: ApprovalPanel | undefined, full = false, elsewhere = false): Html {
   const mandatory = mandatoryRefs(ctx, pending);
   // Read once: the form token stands for exactly the text rendered from it.
   const details = new Map(pending.map((a) => [a.ref, getApproval(ctx, parseRef(a.ref, 'approval').id)]));
   const more = (a: ApprovalView): Html => approvalBody(p, details.get(a.ref)!, full, panel?.signedIn === true);
   if (pending.length === 0 || panel === undefined || !panel.signedIn) {
-    return html`<div class="card flush waiting"><ul class="list">${pending.map((a) => approvalItem(a, mandatory.has(a.ref), more(a)))}</ul>${reviewHint(p, pending, panel)}</div>`;
+    return html`<div class="card flush waiting"><ul class="list">${pending.map((a) => approvalItem(a, mandatory.has(a.ref), more(a)))}</ul>${elsewhere ? html`<p class="hint"><a class="button primary" href="${page(p, 'approvals')}">${M().start.approveLink}</a></p>` : reviewHint(p, pending, panel)}</div>`;
   }
   const m = M().server;
   const shown: ShownRequests = new Map([...details].map(([ref, d]) => [ref, !full && isCut(d.target) ? null : approvalDigest(d)]));
@@ -639,6 +643,41 @@ export function rejectDialog(p: ProjectLink, items: Array<{ ref: string; summary
 <label class="field-label" for="alert-reason">${m.reason}</label><textarea id="alert-reason" name="reason" rows="3" maxlength="500" required autofocus></textarea>
 <div class="alert-actions"><a class="button" href="${page(p, 'approvals')}">${m.cancel}</a><button class="no solid" name="reject" value="selected">${m.rejectButton(items.length)}</button></div></form>`,
     'danger',
+  );
+}
+
+/** Which of the two dialogs about the project's look the address asks for. */
+export const parseLook = (value: string | null): 'name' | 'icon' | null => (value === 'name' || value === 'icon' ? value : null);
+
+const lookDialog = (p: ProjectLink, title: string, body: Html): Html => html`<div class="scrim" aria-hidden="true"></div><dialog class="alert wizard" open role="dialog" aria-modal="true" aria-labelledby="wizard-title">
+<div class="wizard-head"><h2 id="wizard-title">${title}</h2><a class="wizard-close" href="${base(p)}" aria-label="${M().connect.close}" title="${M().connect.close}">${icon('x')}</a></div>${body}</dialog>`;
+
+/** The name the dashboard shows: a form for a signed-in person, otherwise the command. `folder` is the project's own name. */
+export function nameDialog(p: ProjectLink, folder: string, signedIn: boolean): Html {
+  const m = M().look;
+  return lookDialog(
+    p,
+    m.nameTitle,
+    signedIn
+      ? html`<p>${m.nameText}</p><form method="post" action="${page(p, 'name')}"><label class="field-label" for="look-name">${m.nameLabel}</label><input type="text" id="look-name" name="name" value="${p.name === folder ? '' : p.name}" placeholder="${folder}" maxlength="${String(MAX_TITLE)}" autocomplete="off" autofocus>
+<p class="hint">${m.nameEmpty(folder)}</p><div class="alert-actions"><a class="button" href="${base(p)}?look=icon">${icon('sparkles')}<span>${m.iconButton}</span></a><span class="grow"></span><a class="button" href="${base(p)}">${M().server.cancel}</a><button class="primary">${m.save}</button></div></form>`
+      : html`<p>${m.nameText}</p><p>${m.inTerminal}</p><pre>projectbrain projects rename ${p.uid.slice(0, 8)} "${m.nameExample}"</pre>`,
+  );
+}
+
+/**
+ * A ready message for the person's agent, which draws the icon and saves it. The dialog holds no
+ * form, so with Live on the icon shows here as soon as the file is there.
+ */
+export function iconDialog(p: ProjectLink, found: ProjectIcon | 'unusable' | null): Html {
+  const m = M().look;
+  const [svg] = ICON_FILES;
+  return lookDialog(
+    p,
+    m.iconTitle,
+    html`<div class="look-now">${avatar(p, 'lg')}<p>${found === null ? m.iconNone : found === 'unusable' ? m.iconUnusable : m.iconNow(html`<code>${found.path}</code>`)}</p></div>
+<p>${m.iconText}</p><pre class="message">${m.iconMessage(svg.path, p.root)}</pre><p class="hint">${m.iconCopy}</p>
+<div class="alert-actions"><a class="button primary" href="${base(p)}">${M().connect.close}</a></div>`,
   );
 }
 
@@ -789,7 +828,11 @@ export function overviewPage(ctx: ProjectContext, p: ProjectLink, panel?: Approv
   const savings = tokenSavings(ctx, { recent: 0 });
   const agents = agentActivity(ctx);
   const waitingCount = waiting.total + stuck.total;
-  const token = answerToken(p, blocking, panel);
+  // A live page carries no form (and a page with one is not live), so there the decisions are one
+  // click away and this page goes on updating; otherwise it would stop at the first proposal.
+  const elsewhere = view.live && panel?.signedIn === true;
+  const forms = elsewhere ? undefined : panel;
+  const token = answerToken(p, blocking, forms);
 
   // Current work as lanes of task cards, like the board: the most useful thing on the page.
   const limit = 4;
@@ -809,8 +852,8 @@ ${list.length ? list.slice(0, limit).map((t) => taskCard(ctx, p, t, undefined, u
     '',
     mm.tabs.overview,
     html`${tiles(ctx, p, s, agents, nowOn(p, [...next.inProgress, ...next.inReview], workers), savings)}
-${waitingCount ? html`<section class="attention"><div class="section-head"><h2>${m.waitingTitle}</h2>${pending.length ? foldToggle() : ''}</div>${pending.length ? decisionCard(ctx, p, pending, panel) : ''}
-${blocking.length ? html`<div class="asks">${blocking.map((q) => askCard(ctx, p, q, undefined, token))}</div>` : ''}
+${waitingCount ? html`<section class="attention"><div class="section-head"><h2>${m.waitingTitle}</h2>${pending.length ? foldToggle() : ''}</div>${pending.length ? decisionCard(ctx, p, pending, forms, false, elsewhere) : ''}
+${blocking.length ? html`<div class="asks">${blocking.map((q) => askCard(ctx, p, q, undefined, token, elsewhere))}</div>` : ''}
 ${waiting.total > pending.length || stuck.total > blocking.length ? html`<p class="more-waiting">${waiting.total > pending.length ? html`<a href="${page(p, 'approvals')}">${m.moreRequests(num(waiting.total - pending.length))}</a>` : ''}${stuck.total > blocking.length ? html`<a href="${page(p, 'questions')}">${m.moreQuestions(num(stuck.total - blocking.length))}</a>` : ''}</p>` : ''}</section>` : ''}
 ${gettingStarted(p, s, agents, savings.deliveries, waiting.total)}
 <div class="section-head"><h2>${m.nextWork}</h2>${openTasks ? html`<a href="${page(p, 'tasks')}">${m.allOpen(openTasks)}</a>` : ''}</div>
@@ -819,7 +862,7 @@ ${openTasks
     : html`<div class="idle"><h3>${m.idleTitle}</h3><p>${m.idleText}</p><a class="button" href="${page(p, 'tasks')}">${mm.tabs.tasks}</a></div>`}
 ${phasesBox(ctx, p)}
 <div class="twin">${pulse(ctx, p)}${activityFeed(ctx, p)}</div>
-<section class="about-project"><div class="section-head"><h2>${mm.hero.project}</h2></div><div class="card"><p>${m.stack}: ${stack.length ? stack.join(', ') : m.notDetected}</p><p class="muted">${m.lastCheck} ${time(s.lastCheckAt)}</p>
+<section class="about-project"><div class="section-head"><h2>${mm.hero.project}</h2></div><div class="card"><div class="look">${avatar(p, 'lg')}<strong>${p.name}</strong><a class="button" href="${base(p)}?look=name">${icon('pencil')}<span>${mm.look.rename}</span></a><a class="button" href="${base(p)}?look=icon">${icon('sparkles')}<span>${mm.look.iconButton}</span></a></div><p>${m.stack}: ${stack.length ? stack.join(', ') : m.notDetected}</p><p class="muted">${m.lastCheck} ${time(s.lastCheckAt)}</p>
 ${links.length
     ? html`<h3>${m.linkedTitle}</h3><p class="small muted">${m.linkedText}</p><ul class="plain">${links.map(
         (l) => html`<li>${l.href ? html`<a href="${l.href}">${l.name}</a>` : html`${l.name} ${pill('stale', m.linkNotFound)}`}</li>`,

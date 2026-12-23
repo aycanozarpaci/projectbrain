@@ -56,6 +56,23 @@ describe('several projects: registry, projects and --project', () => {
     expect(json.every((p) => p.available)).toBe(true);
   });
 
+  it('gives a project the name the dashboard shows and leaves its own name alone', async () => {
+    const list = async () => JSON.parse((await run(elsewhere, ['projects', '--json'])).stdout) as Array<{ name: string; title: string }>;
+    const r = await run(elsewhere, ['projects', 'rename', 'shop', 'My Shop']);
+    expect(r.stdout).toContain('The dashboard shows "shop" as "My Shop".');
+    expect((await list()).map((p) => [p.name, p.title])).toEqual([['blog', 'blog'], ['shop', 'My Shop']]);
+    // The given name works with -p too, but never in place of a project that is really called so.
+    expect((await run(elsewhere, ['-p', 'my shop', 'tasks', 'add', 'Only in shop'])).code).toBe(0);
+    await run(elsewhere, ['projects', 'rename', 'shop', 'blog']);
+    expect((await run(elsewhere, ['-p', 'blog', 'tasks'])).stdout).not.toContain('Only in shop');
+    // Registering again, as init does, keeps it.
+    await run(shop, ['init']);
+    expect((await list()).find((p) => p.name === 'shop')?.title).toBe('blog');
+    expect((await run(elsewhere, ['projects', 'rename', 'shop'])).code).toBe(1);
+    expect((await run(elsewhere, ['projects', 'rename', 'shop', '--clear'])).code).toBe(0);
+    expect((await list()).map((p) => p.title)).toEqual(['blog', 'shop']);
+  });
+
   it('runs any command against a named project from another directory, without mixing them', async () => {
     expect((await run(elsewhere, ['-p', 'shop', 'tasks', 'add', 'Only in shop'])).code).toBe(0);
     expect((await run(elsewhere, ['--project', 'blog', 'tasks', 'add', 'Only in blog'])).code).toBe(0);

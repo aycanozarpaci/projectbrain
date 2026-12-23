@@ -1,7 +1,7 @@
 import { statSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { join } from 'node:path';
-import { listRegisteredProjects, registryPath } from '@projectbrain/core';
+import { ICON_FILES, listRegisteredProjects, registryPath, titlesPath } from '@projectbrain/core';
 
 /**
  * Live pages. The server watches the project databases and says "something changed" over one
@@ -39,8 +39,8 @@ export function liveChanges(home: string): LiveChanges {
 
   const state = (): string => {
     try {
-      const files = listRegisteredProjects(home).flatMap((p) => ['brain.db', 'brain.db-wal'].map((f) => join(p.root, '.projectbrain', f)));
-      return [registryPath(home), ...files].map(stamp).join('|');
+      const files = listRegisteredProjects(home).flatMap((p) => ['.projectbrain/brain.db', '.projectbrain/brain.db-wal', ...ICON_FILES.map((i) => i.path)].map((f) => join(p.root, f)));
+      return [registryPath(home), titlesPath(home), ...files].map(stamp).join('|');
     } catch {
       return last; // a file that is being replaced right now; the next look sees it
     }

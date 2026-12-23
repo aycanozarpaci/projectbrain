@@ -3,7 +3,7 @@ import { splitBar } from './charts.js';
 import { html, type Html } from './html.js';
 import { LANGUAGE_NAMES, M } from './i18n.js';
 import { icon, type IconName } from './icons.js';
-import { agentAvatar, agentName, avatarOf, bytes, num, settingsHref, standalone, THEME_ICON, time, updatesForm, when } from './shell.js';
+import { agentAvatar, agentName, avatar, bytes, num, settingsHref, standalone, THEME_ICON, time, updatesForm, when } from './shell.js';
 
 /** What Settings shows about the running dashboard and the data on this machine. */
 export interface SystemInfo {
@@ -28,6 +28,7 @@ export interface SystemInfo {
 export interface ProjectStorage {
   name: string;
   uid: string;
+  icon?: string | null;
   root: string;
   db: DatabaseInfo | null;
 }
@@ -54,7 +55,7 @@ const row = (label: string, value: Html | string, note: string): Html => html`<d
 
 function projectStorage(x: ProjectStorage): Html {
   const m = M().settings;
-  const head = html`<header class="store-head">${avatarOf(x.name, x.uid, 'md')}<div><h3><a href="/p/${x.uid}">${x.name}</a></h3><code title="${x.db?.file ?? x.root}">${x.db?.file ?? x.root}</code></div>${x.db ? html`<strong class="store-size">${bytes(x.db.bytes)}</strong>` : ''}</header>`;
+  const head = html`<header class="store-head">${avatar(x, 'md')}<div><h3><a href="/p/${x.uid}">${x.name}</a></h3><code title="${x.db?.file ?? x.root}">${x.db?.file ?? x.root}</code></div>${x.db ? html`<strong class="store-size">${bytes(x.db.bytes)}</strong>` : ''}</header>`;
   const d = x.db;
   if (d === null) return html`<article class="card store">${head}<p class="muted">${m.unavailable}</p></article>`;
   const shown = STORAGE_TABLES.filter((t) => d.rows[t] > 0);

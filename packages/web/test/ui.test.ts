@@ -1206,14 +1206,91 @@ describe('approving in the dashboard', () => {
     const anonymous = await send(ui.port, `/p/${uid}/approvals`, { headers: { cookie: 'pb_live=1' } });
     expect(anonymous.body).toContain('<script src="/live.js"');
     const cookie = `${await signIn()}; pb_live=1`;
-    for (const path of [`/p/${uid}/approvals`, `/p/${uid}`]) {
-      const body = (await send(ui.port, path, { headers: { cookie } })).body;
-      expect(body).toContain('name="challenge"');
-      expect(body).not.toMatch(/<script|http-equiv="refresh"/);
-      expect(body).toContain('<a class="live held"');
-    }
+    const { body } = await send(ui.port, `/p/${uid}/approvals`, { headers: { cookie } });
+    expect(body).toContain('name="challenge"');
+    expect(body).not.toMatch(/<script|http-equiv="refresh"/);
+    expect(body).toContain('<a class="live held"');
     // Pages without a decision form stay live.
     expect((await send(ui.port, `/p/${uid}/tasks`, { headers: { cookie } })).body).toContain('<script src="/live.js"');
+  });
+
+  it('keeps the overview live while something waits: it links to the decisions instead of holding their forms', async () => {
+    const c = openProject(root);
+    try {
+      addQuestion(c, { text: 'Which bank?', blocking: true }, 'agent:codex');
+    } finally {
+      c.close();
+    }
+    const cookie = await signIn();
+    const live = (await send(ui.port, `/p/${uid}`, { headers: { cookie: `${cookie}; pb_live=1` } })).body;
+    expect(live).toContain('<script src="/live.js"');
+    expect(live).toContain('<a class="live on"');
+    expect(live).not.toMatch(/method="post"|name="challenge"/);
+    expect(live).toContain(`<a class="button primary" href="/p/${uid}/approvals">Open approvals</a>`);
+    expect(live).toContain(`href="/p/${uid}/questions#Q-1">Answer 1 question</a>`);
+    // With Live off the forms are on the overview, as before.
+    const still = (await send(ui.port, `/p/${uid}`, { headers: { cookie } })).body;
+    expect(still).toContain('name="challenge"');
+    expect(still).not.toContain('<script');
+  });
+
+  it('shows the name a signed-in person gives a project, and its own name again when it is emptied', async () => {
+    const rename = (cookie: string | null, name: string, origin = `http://127.0.0.1:${ui.port}`) =>
+      send(ui.port, `/p/${uid}/name`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', origin, ...(cookie ? { cookie } : {}) }, body: new URLSearchParams({ name }).toString() });
+    const get = async (path: string, cookie = '') => (await send(ui.port, path, { headers: { cookie } })).body;
+    const cookie = await signIn();
+    expect((await rename(null, 'x')).status).toBe(403);
+    expect((await rename(cookie, 'x', 'https://evil.example')).status).toBe(403);
+    expect((await rename(cookie, 'x'.repeat(61))).status).toBe(400);
+    const own = /<strong class="chat-name">([^<]+)</.exec(await get('/'))![1]!;
+
+    // The form is on a page without scripts; who is not signed in gets the command.
+    const dialog = await get(`/p/${uid}?look=name`, `${cookie}; pb_live=1`);
+    expect(dialog).toContain(`action="/p/${uid}/name"`);
+    expect(dialog).not.toContain('<script');
+    expect(await get(`/p/${uid}?look=name`)).toContain(`projectbrain projects rename ${uid.slice(0, 8)}`);
+
+    const done = await rename(cookie, '  Uyum <b>\u202e  Programı ');
+    expect(done.status).toBe(303);
+    expect(done.headers.location).toBe(`/p/${uid}`);
+    expect(await get('/')).toContain('<strong class="chat-name">Uyum &lt;b&gt; Programı</strong>');
+    const page = await get(`/p/${uid}/tasks`);
+    expect(page).toContain('<strong title="Uyum &lt;b&gt; Programı">');
+    // Commands go on using the name the terminal and the agents know.
+    expect(await get(`/p/${uid}`)).toContain(`projectbrain -p ${own} `);
+    await rename(cookie, ' ');
+    expect(await get('/')).toContain(`<strong class="chat-name">${own}</strong>`);
+  });
+
+  it('shows the icon an agent saved, as a picture only', async () => {
+    const get = (path: string) => send(ui.port, path);
+    const file = join(root, '.projectbrain', 'icon.svg');
+    const src = async () => /<img src="(\/p\/[^"]+)" alt="">/.exec((await get('/')).body)?.[1];
+    expect(await src()).toBeUndefined();
+    expect((await get(`/p/${uid}/icon`)).status).toBe(404);
+    const ask = (await get(`/p/${uid}?look=icon`)).body;
+    expect(ask).toContain('.projectbrain/icon.svg');
+    expect(ask).toContain('no icon yet');
+
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><script>alert(1)</script><rect width="64" height="64" fill="#0a5"/></svg>\n';
+    writeFileSync(file, svg);
+    const first = await src();
+    expect(first).toMatch(new RegExp(`^/p/${uid}/icon\\?v=`));
+    const r = await get(first!);
+    expect(r.status).toBe(200);
+    expect(r.headers['content-type']).toBe('image/svg+xml');
+    expect(r.headers['content-security-policy']).toMatch(/default-src 'none'.*sandbox/);
+    expect(r.headers['content-security-policy']).not.toContain('script-src');
+    expect((await get('/')).body).not.toContain('<script>alert');
+    writeFileSync(file, svg.replace('#0a5', '#0a5a5a'));
+    expect(await src()).not.toBe(first);
+
+    // What no browser would draw, or is too large, leaves the letter and says so.
+    for (const bad of ['', 'not a picture', '<svg viewBox="0 0 1 1"></svg>', svg.trim().slice(0, 90), svg + ' '.repeat(70_000)]) {
+      writeFileSync(file, bad);
+      expect(await src(), bad.slice(0, 40)).toBeUndefined();
+      expect((await get(`/p/${uid}?look=icon`)).body, bad.slice(0, 40)).toContain('cannot be shown');
+    }
   });
 
   it('signs in once with the link from the terminal', async () => {

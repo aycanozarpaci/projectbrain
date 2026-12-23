@@ -75,7 +75,8 @@ import {
   type ShownRequests,
   useView,
 } from './pages.js';
-import { lobeCounts, newVersion, updatesQuestion } from './shell.js';
+import { liveChanges, LIVE_SCRIPT } from './live.js';
+import { lobeCounts, newVersion, scripted, updatesQuestion, view } from './shell.js';
 import { styleIn } from './colors.js';
 import { STYLE } from './style.js';
 import { fontFile } from './fonts.js';
@@ -125,14 +126,22 @@ const BASE_HEADERS: Record<string, string> = {
   'Cache-Control': 'no-store',
 };
 
+const POLICY = "default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+
 /**
- * No scripts at all. Forms may go only to the dashboard itself: the search form (GET) always,
+ * A live page may also run the one script that carries this response's nonce, and that script may
+ * read from the dashboard. Text from agents cannot know the nonce, so it still runs nothing.
+ */
+export const livePolicy = (nonce: string): string => `${POLICY}; script-src 'nonce-${nonce}'; connect-src 'self'`;
+
+/**
+ * No scripts at all, except on live pages (livePolicy). Forms may go only to the dashboard itself: the search form (GET) always,
  * approval forms (POST) only when approvals are on; without them the server refuses every POST.
  */
 export function securityHeaders(_approvals: boolean): Record<string, string> {
   return {
     ...BASE_HEADERS,
-    'Content-Security-Policy': "default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+    'Content-Security-Policy': POLICY,
   };
 }
 
@@ -311,6 +320,8 @@ export function createUiServer(opts: UiOptions = {}): Server {
   const sessions = new Set<string>();
   const challenges = new Map<string, Challenge>();
   let signInUsed = false;
+  const live = liveChanges(home);
+  const run = secret(6);
 
   const send = (res: ServerResponse, status: number, type: string, body: string | Buffer, head: boolean, extra: Record<string, string> = {}) => {
     res.writeHead(status, { ...headers, 'Content-Type': type, 'Content-Length': Buffer.byteLength(body), ...extra });
@@ -410,7 +421,8 @@ export function createUiServer(opts: UiOptions = {}): Server {
 
     const [, , tab = '', item] = segments;
     const panel = panelFor(session);
-    // A reload would throw away a half-made selection or an open dialog, so live refresh waits.
+    // An update would throw away a half-made selection or an open dialog, so live refresh waits;
+    // and a page that decides something runs no script.
     const deciding = panel?.signedIn === true && (((p.pending ?? 0) > 0 && (tab === '' || tab === 'approvals')) || tab === 'questions');
     const connect = tab === '' ? parseConnect(url.searchParams) : null;
     // The wizard's first step is a form: a reload would undo the person's choice.
@@ -713,6 +725,18 @@ export function createUiServer(opts: UiOptions = {}): Server {
       else send(res, 404, 'text/plain; charset=utf-8', 'not found\n', head);
       return;
     }
+    if (url.pathname === '/live.js') {
+      send(res, 200, 'text/javascript; charset=utf-8', LIVE_SCRIPT, head);
+      return;
+    }
+    if (url.pathname === '/live') {
+      // Another site cannot read the stream, and it may not hold connections open either.
+      const site = req.headers['sec-fetch-site'];
+      if (site !== undefined && site !== 'same-origin') send(res, 403, 'text/plain; charset=utf-8', 'Forbidden: cross-site request.\n', head);
+      else if (head) send(res, 200, 'text/event-stream; charset=utf-8', '', true);
+      else if (!live.listen(req, res, headers)) send(res, 503, 'text/plain; charset=utf-8', 'Too many live pages.\n', false);
+      return;
+    }
     if (url.pathname === '/favicon.ico') {
       send(res, 404, 'text/plain; charset=utf-8', 'not found\n', head);
       return;
@@ -767,7 +791,12 @@ export function createUiServer(opts: UiOptions = {}): Server {
     void opts.updates?.look();
     const prefs = preferences(req);
     useLanguage(prefs.language);
-    useView({ path: `${url.pathname}${url.search}`, live: prefs.live, folded: prefs.folded });
+    const nonce = secret(18);
+    const session = sessionOf(req);
+    const notice = noticeFor(url, session, cookie(req, SKIP_COOKIE));
+    // Settings and the question about new versions are forms, so those pages wait too.
+    const asking = url.pathname === '/settings' || (notice !== undefined && opts.updates?.state().allowed === null);
+    useView({ path: `${url.pathname}${url.search}`, live: prefs.live, held: asking, folded: prefs.folded, nonce, run });
     try {
       // Opening a project's overview marks the visit, so the next one can say what happened since.
       const seen = /^\/p\/([0-9a-f]{32})\/?$/.exec(url.pathname);
@@ -775,7 +804,6 @@ export function createUiServer(opts: UiOptions = {}): Server {
       const visit = seen ? nextVisit(cookie(req, seenCookie), Date.now()) : null;
       let page: Page;
       let links: ProjectLink[] = [];
-      const session = sessionOf(req);
       try {
         const all = summaries(projectLinks(home));
         links = all;
@@ -785,7 +813,12 @@ export function createUiServer(opts: UiOptions = {}): Server {
         page = errorPage(isPbError(err) && (err.code === 'NOT_FOUND' || err.code === 'VALIDATION') ? 404 : 500, message);
       }
       const path = `${url.pathname}${url.search}`;
-      send(res, page.status, 'text/html; charset=utf-8', layout(page.title, links, page.current, page.body, { footer: footer(session), theme: prefs.theme, color: prefs.color, path, updated: opts.outdated?.() ?? false, notice: noticeFor(url, session, cookie(req, SKIP_COOKIE)) }).value, head, visit && page.status === 200 ? { 'Set-Cookie': `${seenCookie}=${visit.cookie}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${PREF_MAX_AGE}` } : {});
+      // Whatever a page says about itself: one with a form that posts never carries the script.
+      if (page.body.value.includes('method="post"')) useView({ ...view, held: true });
+      send(res, page.status, 'text/html; charset=utf-8', layout(page.title, links, page.current, page.body, { footer: footer(session), theme: prefs.theme, color: prefs.color, path, updated: opts.outdated?.() ?? false, notice }).value, head, {
+        ...(scripted() ? { 'Content-Security-Policy': livePolicy(nonce) } : {}),
+        ...(visit && page.status === 200 ? { 'Set-Cookie': `${seenCookie}=${visit.cookie}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${PREF_MAX_AGE}` } : {}),
+      });
     } finally {
       useLanguage('en');
       useView({});

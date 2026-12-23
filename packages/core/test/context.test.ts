@@ -135,6 +135,18 @@ describe('context engine', () => {
     expect(estimateTokens(brief)).toBeLessThan(600);
   });
 
+  it('tells the agent to fill an empty project by itself, until there is work or a proposal', () => {
+    const ask = 'Fill it now, at the start of this session, without waiting to be asked.';
+    expect(getBriefContext(ctx)).toContain(ask);
+    expect(getContext(ctx, {}).markdown).toContain(ask);
+    // A proposal that waits for the person is a start: the next session does not do it again.
+    proposeRule(ctx, { text: 'Never commit secrets' }, 'agent:codex');
+    expect(getBriefContext(ctx)).not.toContain(ask);
+    expect(getContext(ctx, {}).markdown).not.toContain(ask);
+    // Keeping the records is the agent's job in every session.
+    expect(getBriefContext(ctx)).toContain('Keep the records here yourself, without being asked.');
+  });
+
   it('rejects an invalid budget', () => {
     expect(() => getContext(ctx, { maxTokens: 10 })).toThrow();
   });

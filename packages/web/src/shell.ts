@@ -168,13 +168,13 @@ export interface ApprovalPanel {
   challenge(p: ProjectLink, shown: ShownRequests): string;
 }
 
-/** How often a live page refreshes itself (T-6). */
-export const LIVE_SECONDS = 10;
+/** How often a live page reloads in a browser that runs no scripts. */
+const LIVE_SECONDS = 10;
 
 /**
  * The page being rendered, set by the server for each request like the language: its path and
  * query, whether the person turned live refresh on (`?live=1`) and whether it is held because
- * the page shows a decision form or a dialog that a reload would throw away. Live refresh is a
+ * the page shows a decision form or a dialog that an update would throw away. Live refresh is a
  * choice of this browser (a cookie), so it stays on while the person moves between pages.
  */
 export interface View {
@@ -185,11 +185,17 @@ export interface View {
   folded: boolean;
   /** Where the page goes by itself after two seconds: an answer just sent looks whether an agent read it. */
   next: string | null;
+  /** Lets the live script run in this response, and only it. */
+  nonce: string;
+  /** Which run of the dashboard made the page; a live page loads anew after a restart. */
+  run: string;
 }
-export let view: View = { path: '/', live: false, held: false, folded: false, next: null };
+export let view: View = { path: '/', live: false, held: false, folded: false, next: null, nonce: '', run: '' };
 export function useView(next: Partial<View>): void {
-  view = { path: '/', live: false, held: false, folded: false, next: null, ...next };
+  view = { path: '/', live: false, held: false, folded: false, next: null, nonce: '', run: '', ...next };
 }
+/** Whether the page being rendered carries the live script: never one with a form that decides something. */
+export const scripted = (): boolean => view.live && !view.held && view.next === null && view.nonce !== '';
 
 /**
  * Turns live refresh on or off for this browser and comes back to the current page; it stays on
@@ -204,9 +210,9 @@ function liveHref(on: boolean): string {
 /** The live toggle in the top bar: a plain link, so it needs no script. */
 function liveToggle(): Html {
   const m = M().live;
-  if (!view.live) return html`<a class="live" href="${liveHref(true)}" title="${m.turnOn(LIVE_SECONDS)}">${icon('refresh-cw')}<span>${m.label}</span></a>`;
+  if (!view.live) return html`<a class="live" href="${liveHref(true)}" title="${m.turnOn}">${icon('refresh-cw')}<span>${m.label}</span></a>`;
   const label = view.held ? m.paused : m.label;
-  return html`<a class="live ${view.held ? 'held' : 'on'}" href="${liveHref(false)}" title="${view.held ? m.held : m.turnOff(LIVE_SECONDS)}" aria-pressed="true"><span class="dot" aria-hidden="true"></span><span>${label}</span></a>`;
+  return html`<a class="live ${view.held ? 'held' : 'on'}" href="${liveHref(false)}" title="${view.held ? m.held : m.turnOff}" aria-pressed="true"><span class="dot" aria-hidden="true"></span><span>${label}</span></a>`;
 }
 
 export interface LayoutOptions {
@@ -260,8 +266,8 @@ export function layout(title: string, projects: ProjectLink[], current: string |
   };
   const themeButton = theme === 'light' ? toTheme('dark') : theme === 'dark' ? toTheme('light') : html`${toTheme('dark', 'sys-light')}${toTheme('light', 'sys-dark')}`;
   return html`<!doctype html>
-<html lang="${m.lang}" data-theme="${theme}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-${view.next !== null ? html`<meta http-equiv="refresh" content="2;url=${view.next}">` : view.live && !view.held ? html`<meta http-equiv="refresh" content="${LIVE_SECONDS}">` : ''}<title>${title} · ProjectBrain</title><link rel="preload" href="/fonts/400.woff2" as="font" type="font/woff2" crossorigin><link rel="preload" href="/fonts/600.woff2" as="font" type="font/woff2" crossorigin><link rel="stylesheet" href="/style.css${opts.color && opts.color !== 'pine' ? `?color=${opts.color}` : ''}"></head>
+<html lang="${m.lang}" data-theme="${theme}"${scripted() ? html` data-run="${view.run}"` : ''}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+${view.next !== null ? html`<meta http-equiv="refresh" content="2;url=${view.next}">` : scripted() ? html`<noscript><meta http-equiv="refresh" content="${LIVE_SECONDS}"></noscript><script src="/live.js" nonce="${view.nonce}" defer></script>` : ''}<title>${title} · ProjectBrain</title><link rel="preload" href="/fonts/400.woff2" as="font" type="font/woff2" crossorigin><link rel="preload" href="/fonts/600.woff2" as="font" type="font/woff2" crossorigin><link rel="stylesheet" href="/style.css${opts.color && opts.color !== 'pine' ? `?color=${opts.color}` : ''}"></head>
 <body><div class="app">
 <nav class="rail" aria-label="${m.common.projects}">
 <a class="logo ${current === null && path === '/' ? 'current' : ''}" href="/" title="${m.common.allProjects}" aria-label="ProjectBrain · ${m.common.allProjects}">${icon('brain')}</a>

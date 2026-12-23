@@ -1,7 +1,7 @@
 import { request } from 'node:http';
 import { cpSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LANGUAGES, answerQuestion, approvalDigest, getApproval, type ProjectContext, addHandoff, addQuestion, addTask, editTask, getContext, getQuestion, getTaskDetail, moveTask, proposeMemory, submitEvidence, hookCommand, proposeImport, initProject, listApprovals, listEvents, listTasks, openProject, proposeDecision, proposeRule, recordBriefDelivery, recordContextDelivery, recordSession, takeAnswers, registerProject, setRecordLanguage, tokenSavings, updateSetting, watchUpdates } from '@projectbrain/core';
 import { approve as approveShown, reject, type HumanConfirmation } from '@projectbrain/core/trusted';
 import { makeTsApp, removeDir, tempDir, writeFiles } from '../../core/test/helpers.js';
@@ -403,11 +403,18 @@ describe('read-only dashboard', () => {
     // Live on every page now, not only the one where it was turned on.
     for (const path of [`/p/${uid}/memory?status=all`, `/p/${uid}/approvals`, `/p/${uid}/tasks`, '/']) {
       const on = await get(ui.port, path, { headers: { cookie } });
-      expect(on.body).toContain('<meta http-equiv="refresh" content="10">');
       expect(on.body).toMatch(/<a class="live on" href="\/settings\?live=0&amp;back=/);
-      expect(on.body).not.toMatch(/<script|\son\w+=/i);
-      expect(on.headers['content-security-policy']).toBe(off.headers['content-security-policy']);
+      // One script, let in by a nonce of this response; without scripts the page still reloads.
+      const nonce = /<script src="\/live\.js" nonce="([\w-]{20,})" defer><\/script>/.exec(on.body)?.[1];
+      expect(on.body.match(/<script/gi)).toHaveLength(1);
+      expect(on.body).not.toMatch(/\son\w+=/i);
+      expect(on.body).toContain('<noscript><meta http-equiv="refresh" content="10"></noscript>');
+      expect(on.headers['content-security-policy']).toBe(`${off.headers['content-security-policy']}; script-src 'nonce-${nonce}'; connect-src 'self'`);
+      expect((await get(ui.port, path, { headers: { cookie } })).body).not.toContain(nonce);
     }
+    expect(off.headers['content-security-policy']).not.toContain('script-src');
+    // Settings is a form, so it never updates under the person's hands.
+    expect((await get(ui.port, '/settings', { headers: { cookie } })).body).not.toMatch(/<script|http-equiv="refresh"/);
     // A one-time message is not repeated by the toggle.
     expect((await get(ui.port, `/p/${uid}/approvals?done=A-1%20approved`, { headers: { cookie } })).body).toContain(
       `href="/settings?live=0&amp;back=${encodeURIComponent(`/p/${uid}/approvals`)}"`,
@@ -415,6 +422,45 @@ describe('read-only dashboard', () => {
     // Turning it off forgets the cookie.
     const unset = await get(ui.port, `/settings?live=0&back=/`, { headers: { cookie } });
     expect(String((unset.headers['set-cookie'] as string[])[0])).toContain('pb_live=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0');
+  });
+
+  it('tells an open live page at once when a record changes, and other sites nothing', async () => {
+    expect((await get(ui.port, '/live', { headers: { 'sec-fetch-site': 'cross-site' } })).status).toBe(403);
+    expect((await get(ui.port, '/live', { host: 'evil.example' })).status).toBe(403);
+    const script = await get(ui.port, '/live.js');
+    expect(script.headers['content-type']).toContain('text/javascript');
+    expect(() => new Function(script.body)).not.toThrow();
+
+    let heard = '';
+    const req = request({ host: '127.0.0.1', port: ui.port, path: '/live', headers: { host: `127.0.0.1:${ui.port}` } });
+    const opened = new Promise<void>((resolve, reject) => {
+      req.on('error', reject);
+      req.on('response', (res) => {
+        expect(res.headers['content-type']).toContain('text/event-stream');
+        res.setEncoding('utf8');
+        res.on('error', () => undefined);
+        res.on('data', (c: string) => {
+          heard += c;
+          resolve();
+        });
+      });
+    });
+    req.end();
+    await opened;
+    try {
+      // Looking at pages is no change.
+      await get(ui.port, `/p/${uid}/tasks`);
+      await new Promise((r) => setTimeout(r, 1600));
+      expect(heard).not.toContain('event: change');
+      const ctx = openProject(root);
+      addTask(ctx, { title: 'Arrives while the page is open' }, 'agent:codex');
+      ctx.close();
+      await vi.waitFor(() => expect(heard).toContain('event: change'), { timeout: 5000 });
+    } finally {
+      req.on('error', () => undefined);
+      req.destroy();
+    }
+    expect((await get(ui.port, `/p/${uid}/tasks`)).body).toMatch(/<a class="task"[^>]* data-key="T-\d+"/);
   });
 
   it('writes times of the last 24 hours as how long ago, older ones as a date and time', () => {
@@ -1123,7 +1169,7 @@ describe('approving in the dashboard', () => {
       const card = overview.slice(overview.indexOf('<article class="ask'));
       expect((await reply(cookie, [['challenge', challengeOf(card)], ['ref', 'Q-1'], ['answer', 'Bank A']])).status).toBe(303);
       expect(q1().status).toBe('answered');
-      expect((await send(ui.port, `/p/${uid}/questions`, { headers: { cookie: `${cookie}; pb_live=1` } })).body).not.toContain('http-equiv="refresh"');
+      expect((await send(ui.port, `/p/${uid}/questions`, { headers: { cookie: `${cookie}; pb_live=1` } })).body).not.toMatch(/<script|http-equiv="refresh"/);
     });
 
     it('is for the signed-in person only, on this dashboard, with a form used once', async () => {
@@ -1158,16 +1204,16 @@ describe('approving in the dashboard', () => {
 
   it('holds live refresh while a signed-in person decides, so a selection is not lost', async () => {
     const anonymous = await send(ui.port, `/p/${uid}/approvals`, { headers: { cookie: 'pb_live=1' } });
-    expect(anonymous.body).toContain('<meta http-equiv="refresh" content="10">');
+    expect(anonymous.body).toContain('<script src="/live.js"');
     const cookie = `${await signIn()}; pb_live=1`;
     for (const path of [`/p/${uid}/approvals`, `/p/${uid}`]) {
       const body = (await send(ui.port, path, { headers: { cookie } })).body;
       expect(body).toContain('name="challenge"');
-      expect(body).not.toContain('http-equiv="refresh"');
+      expect(body).not.toMatch(/<script|http-equiv="refresh"/);
       expect(body).toContain('<a class="live held"');
     }
-    // Pages without a decision form still refresh.
-    expect((await send(ui.port, `/p/${uid}/tasks`, { headers: { cookie } })).body).toContain('http-equiv="refresh"');
+    // Pages without a decision form stay live.
+    expect((await send(ui.port, `/p/${uid}/tasks`, { headers: { cookie } })).body).toContain('<script src="/live.js"');
   });
 
   it('signs in once with the link from the terminal', async () => {

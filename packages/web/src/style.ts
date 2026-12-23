@@ -198,7 +198,10 @@ a.live { display: inline-flex; align-items: center; gap: 7px; padding: 0 12px; c
 a.live:hover { border-color: var(--muted); color: var(--ink); }
 a.live svg.i { width: 15px; height: 15px; vertical-align: 0; }
 a.live .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
-a.live.held .dot { background: var(--muted); }
+a.live.held .dot, html[data-live=lost] a.live .dot { background: var(--muted); }
+/* The live script keeps the page in place itself; both at once would move it twice. */
+html[data-live], html[data-live] * { overflow-anchor: none; }
+.live-sky { position: fixed; inset: 0; z-index: 40; width: 100%; height: 100%; pointer-events: none; }
 /* A very wide window is used, up to where lines and tables would get hard to follow. */
 .page, .topbar { width: 100%; max-width: 2240px; margin-inline: auto; }
 .page { padding: 4px 24px 48px; }

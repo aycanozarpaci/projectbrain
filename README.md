@@ -33,7 +33,7 @@ projectbrain setup     # scan the project, connect your agents, offer to open th
 
 1. **The scan** reads a few well-known files (package manifests, README, CI files) to learn the stack. It never runs project code and never opens `.env` files or keys. See [What discovery reads](#what-discovery-reads-and-what-it-never-reads).
 2. **Connecting** registers the ProjectBrain tools with Claude Code, Codex and Gemini CLI, for this project only, and adds a Claude Code hook that hands every new session the mandatory rules and the active task. Nothing changes before you agree, and your `CLAUDE.md`, `AGENTS.md` and `GEMINI.md` stay untouched. Then open a new agent session: one that is already open does not see ProjectBrain yet.
-3. **Work with your agent as usual.** It calls `pb_get_context` before a task, creates and moves tasks, records evidence, asks you questions and leaves handoff notes.
+3. **Work with your agent as usual.** You do not type tasks in: in an empty project the agent is told to look for the open work and add it at the start of its first session, and to keep its tasks up to date from then on. It calls `pb_get_context` before a task, creates and moves tasks, records evidence, asks you questions and leaves handoff notes.
 4. **Review what waits for you**, either in the dashboard or in a terminal:
    ```sh
    projectbrain review      # goes through each proposal: approve, reject or skip, then confirm once with a typed code
@@ -90,7 +90,7 @@ It is not a coding agent. It is the notebook your agents share, with you as the 
 - **Tasks.** A task moves through `backlog`, `ready`, `in_progress`, `blocked`, `in_review` and `done`. It can be finished only when every acceptance criterion has evidence, its dependencies are done and no blocking question is open. Tasks that require review reach `done` only through a person's approval.
 
 ## The dashboard
-`projectbrain ui` serves a dashboard for every project on this machine at `http://127.0.0.1:7999`. It is server-rendered HTML with no scripts, a strict Content-Security-Policy and nothing loaded from the internet, and it listens only on your own computer. Started from your terminal, it opens your browser already signed in, so you can approve, reject and answer questions there; started any other way, or with `--read-only`, it only shows.
+`projectbrain ui` serves a dashboard for every project on this machine at `http://127.0.0.1:7999`. It is server-rendered HTML with a strict Content-Security-Policy and nothing loaded from the internet. Pages run no scripts, except for one small script of ProjectBrain's own while you have **Live** on, and never on a page where you decide something. It listens only on your own computer. Started from your terminal, it opens your browser already signed in, so you can approve, reject and answer questions there; started any other way, or with `--read-only`, it only shows.
 
 | | |
 |---|---|
@@ -107,7 +107,7 @@ The dashboard comes in light and dark themes, in seven colors and in ten languag
 
 **Answering an agent.** Write your answer on the Questions page. An agent that waits for it (`pb_question` with `wait`) gets it at once; any other agent gets it with its next ProjectBrain call, and the page shows who has read it. ProjectBrain cannot wake an agent session that is idle.
 
-The **Live** button reloads the page every 10 seconds so you can watch agents work.
+With the **Live** button on, a page updates itself the moment an agent changes something. Only what changed is replaced, so the page stays where you are reading; new cards gather on the board in front of you. It waits while you decide or answer something.
 
 ![The dashboard in six more colors: emerald, forest, petrol, midnight blue, plum and graphite](docs/screenshots/colors.png)
 

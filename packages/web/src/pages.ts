@@ -93,7 +93,7 @@ import {
   type ShownRequests,
 } from './shell.js';
 
-export { ago, layout, LIVE_SECONDS, settingsHref, standalone, useView, when, type ApprovalPanel, type ProjectLink, type ShownRequests } from './shell.js';
+export { ago, layout, settingsHref, standalone, useView, when, type ApprovalPanel, type ProjectLink, type ShownRequests } from './shell.js';
 export * from './records.js';
 export { savingsPage } from './savings.js';
 export { healthPage } from './health.js';
@@ -670,7 +670,7 @@ function gettingStarted(p: ProjectLink, s: ProjectSummary, agents: AgentActivity
     {
       done: totalTasks > 0,
       title: m.taskTitle,
-      body: html`<p>${m.taskText}</p><pre>${cmd(p, M().tasks.newTitle)}</pre>`,
+      body: html`<p>${m.taskText}</p>`,
     },
     {
       done: s.decisions.active + s.rules.active > 0,
@@ -883,7 +883,7 @@ function taskCard(ctx: ProjectContext, p: ProjectLink, t: TaskView, progress?: {
   const foot = worker
     ? html`<span class="task-foot${live ? ' on-it' : ''}" title="${live ? m.tasks.workingTitle(agentName(worker.actor)) : m.tasks.workedTitle(agentName(worker.actor), ago(worker.touchedAt))}">${agentAvatar(worker.actor, 'xs')}<span class="who">${agentName(worker.actor)}</span>${live ? html`<span class="working"><span class="pulse" aria-hidden="true"></span>${m.tasks.workingNow}</span>` : html`<span class="when">${ago(worker.touchedAt)}</span>`}</span>`
     : html`<span class="task-foot">${agentAvatar(t.createdBy, 'xs')}<span class="who">${agentName(t.createdBy)}</span><span class="when">${ago(t.updatedAt)}</span></span>`;
-  return html`<a class="task${live ? ' on-it' : ''}"${id ? html` id="${id}"` : ''} href="${taskHref(p, t.ref)}"><span class="tags"><span class="tag key">${t.ref}</span>${labels}</span>
+  return html`<a class="task${live ? ' on-it' : ''}"${id ? html` id="${id}"` : ''} data-key="${t.ref}" href="${taskHref(p, t.ref)}"><span class="tags"><span class="tag key">${t.ref}</span>${labels}</span>
 <span class="title">${t.title}</span>${t.description ? html`<span class="desc">${t.description}</span>` : ''}
 ${proofLine(t, met, total)}${worker && t.status !== 'done' ? html`<span class="last-step">${m.tasks.lastStep(actionLabel(worker.step), ago(worker.touchedAt))}</span>` : ''}
 ${foot}</a>`;
@@ -939,7 +939,7 @@ export function tasksPage(ctx: ProjectContext, p: ProjectLink, query: BoardQuery
     limits: q.limits,
   });
   if (board.all === 0) {
-    return projectPage(ctx, p, 'tasks', m.tabs.tasks, html`<div class="card"><p>${m.tasks.none}</p><pre>${cmd(p, m.tasks.newTitle)}</pre></div>`, { sub: m.about.tasks });
+    return projectPage(ctx, p, 'tasks', m.tabs.tasks, html`<div class="card"><p>${m.tasks.none}</p></div>`, { sub: m.about.tasks });
   }
   const column = (status: string) => m.column[status] ?? status;
   const active = [q.phase, q.by, q.review].filter(Boolean).length;

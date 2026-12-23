@@ -24,6 +24,21 @@ import { getTaskDetail } from './tasks.js';
 import { nowIso } from './util.js';
 import { decisionView, questionView, ruleView } from './views.js';
 
+/** Tells every agent session that the records are its own job; people do not type them in. */
+export const KEEP_RECORDS =
+  'Keep the records here yourself, without being asked. Before you change something in the project, pick its task or create one with pb_task and start it; add evidence and finish it when it is done. A question or a trivial edit needs no task.';
+
+const FILL_FIRST =
+  'This project has no tasks, decisions or phases in ProjectBrain yet. Fill it now, at the start of this session, without waiting to be asked. Look for unfinished and planned work in the repository (README, docs, plans, TODO notes, recent commits), add the open work as tasks with pb_task (action "create", each with acceptance criteria; the 20 most important at most, finished work is not needed) and propose the few decisions that matter most with pb_decision. Record only what you found and invent nothing; if there is no open work, add the person\'s request as the first task. Then say in one sentence what you added and go on with the request.';
+
+/** What to tell an agent in a project nobody has recorded any work in; null once there is some, or a proposal of it. */
+export function fillFirst(ctx: ProjectContext): string | null {
+  const used = ctx.conn.sqlite
+    .prepare(`SELECT ${['tasks', 'decisions', 'phases', 'approval_requests'].map((t) => `EXISTS (SELECT 1 FROM ${t} WHERE project_id = @p)`).join(' OR ')} AS used`)
+    .get({ p: ctx.projectId }) as { used: number };
+  return used.used === 0 ? FILL_FIRST : null;
+}
+
 /** Rough token estimate (about 4 characters per token). It is an estimate, and reported as one. */
 export function estimateTokens(text: string): number {
   return Math.ceil(text.length / 4);
@@ -341,7 +356,7 @@ export function getContext(ctx: ProjectContext, input: unknown, opts: { checkSou
   if (truncated) warnings.push('Some items were left out to fit the token budget; raise max_tokens or use pb_memory search.');
 
   const recordLanguage = getRecordLanguage(ctx);
-  const markdown = renderMarkdown(ctx.projectName, task, sections, warnings, recordLanguageInstruction(recordLanguage));
+  const markdown = renderMarkdown(ctx.projectName, task, sections, warnings, recordLanguageInstruction(recordLanguage), fillFirst(ctx));
   const delivered = estimateTokens(markdown);
   return {
     task,
@@ -419,9 +434,10 @@ export function unlinkedPhaseTasks(ctx: ProjectContext): Array<{ task: string; p
   return out;
 }
 
-function renderMarkdown(project: string, task: TaskView | null, sections: ContextSectionResult[], warnings: string[], language: string | null): string {
+function renderMarkdown(project: string, task: TaskView | null, sections: ContextSectionResult[], warnings: string[], language: string | null, first: string | null): string {
   const out = [`# ProjectBrain context: ${project}${task ? ` / ${task.ref}` : ''}`, ''];
   if (language !== null) out.push(language, '');
+  if (first !== null) out.push(first, '');
   if (sections.length === 0) out.push('Nothing recorded yet.', '');
   for (const s of sections) {
     out.push(`## ${s.title}`);
@@ -500,6 +516,7 @@ export function getBriefContext(ctx: ProjectContext): string {
     }
   }
   lines.push('Ask the person questions with pb_question (action "open") so they show in the dashboard, not only in the chat.');
+  lines.push(fillFirst(ctx) ?? '', KEEP_RECORDS);
   lines.push('Before working on a task, call pb_get_context with its task_id. Propose decisions with pb_decision; leave a handoff note with pb_task when you stop.');
-  return `${lines.join('\n')}\n`;
+  return `${lines.filter(Boolean).join('\n')}\n`;
 }

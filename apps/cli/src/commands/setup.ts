@@ -158,7 +158,7 @@ export function registerSetupCommand(program: Command, io: Io, waitForStop: () =
           io.out(`\nOK  ${tx('Connected. Open a new agent session in this folder; sessions that are already open do not see ProjectBrain yet.')}\n`);
           const trust = agents.filter((a) => a !== 'claude').map((a) => AGENT_NAMES[a]);
           if (trust.length > 0) io.out(`    ${tx('{names}: trust this folder when it asks. The file holds paths on this computer, so keep it out of git if others use the repository.', { names: trust.join(', ') })}\n`);
-          io.out(`    ${tx('Then ask the agent, for example: "Get the ProjectBrain context and tell me what is open."')}\n`);
+          io.out(`    ${tx('There say what you need, as always. In a new project the agent first adds the open work to ProjectBrain by itself.')}\n`);
         }
       } finally {
         ctx.close();

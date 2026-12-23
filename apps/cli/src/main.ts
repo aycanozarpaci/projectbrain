@@ -72,7 +72,7 @@ export function buildProgram(io: Io, setExitCode: (code: number) => void = () =>
   program
     .name('projectbrain')
     .description('Local-first project memory and coordination for AI coding agents')
-    .version('1.1.1')
+    .version('1.1.2')
     .showHelpAfterError()
     .exitOverride()
     .configureOutput({ writeOut: (s) => io.out(s), writeErr: (s) => io.err(s), outputError: (s, write) => write(commanderError(s)) })

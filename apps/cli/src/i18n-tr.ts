@@ -58,7 +58,7 @@ export const TR: Readonly<Record<string, string>> = {
   "Claude Code's program was not found, so one step is left for you.": "Claude Code programı bulunamadı, bu yüzden size bir adım kaldı.",
   "Connected. Open a new agent session in this folder; sessions that are already open do not see ProjectBrain yet.": "Bağlandı. Bu klasörde yeni bir ajan oturumu açın; açık olan oturumlar ProjectBrain'i henüz görmez.",
   "{names}: trust this folder when it asks. The file holds paths on this computer, so keep it out of git if others use the repository.": "{names}: sorduğunda bu klasöre güvenin. Dosyada bu bilgisayardaki yollar var, depoyu başkaları da kullanıyorsa git'e eklemeyin.",
-  "Then ask the agent, for example: \"Get the ProjectBrain context and tell me what is open.\"": "Sonra ajana örneğin şunu yazın: \"ProjectBrain bağlamını al ve açık işleri söyle.\"",
+  "There say what you need, as always. In a new project the agent first adds the open work to ProjectBrain by itself.": "Orada her zamanki gibi ne istediğinizi yazın. Yeni bir projede ajan önce açık işleri ProjectBrain’e kendisi ekler.",
   "Open the dashboard now? [Y/n]": "Pano şimdi açılsın mı? [E/h]",
   "Open it any time with: projectbrain ui": "İstediğiniz zaman açmak için: projectbrain ui",
   "Port {port} is in use, probably by your dashboard, which also shows this project: http://127.0.0.1:{port}/": "{port} portu kullanımda, büyük olasılıkla panonuz açık; bu projeyi de gösterir: http://127.0.0.1:{port}/",

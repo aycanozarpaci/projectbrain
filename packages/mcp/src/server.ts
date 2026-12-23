@@ -11,7 +11,9 @@ import {
   atomically,
   editTask,
   estimateTokens,
+  fillFirst,
   getContext,
+  KEEP_RECORDS,
   getQuestion,
   getStatus,
   getTask,
@@ -63,7 +65,7 @@ import { z } from 'zod';
  */
 
 export const SERVER_NAME = 'projectbrain';
-export const SERVER_VERSION = '1.1.1';
+export const SERVER_VERSION = '1.1.2';
 
 export interface ServerOptions {
   /** Directory inside the project; the project root is found by walking up. */
@@ -147,11 +149,11 @@ function rootPath(uri: string): string | null {
 }
 
 /** Reads name and uid for the server instructions; null before `projectbrain init`, 'foreign' for a database no person here accepted. */
-function peekProject(start: string): { root: string; name: string; uid: string; language: string | null } | 'foreign' | 'newer' | null {
+function peekProject(start: string): { root: string; name: string; uid: string; language: string | null; first: string | null } | 'foreign' | 'newer' | null {
   try {
     const c = openProject(start);
     try {
-      return { root: c.root, name: c.projectName, uid: c.uid, language: getRecordLanguage(c) };
+      return { root: c.root, name: c.projectName, uid: c.uid, language: getRecordLanguage(c), first: fillFirst(c) };
     } finally {
       c.close();
     }
@@ -176,6 +178,8 @@ function instructionsFor(start: string): string {
     `ProjectBrain server for the project "${p.name}" at ${p.root.replace(/\\/g, '/')} (uid ${p.uid}).`,
     `Use it only for work in that repository and pass project: "${p.name}" in tool calls; a call for another project is refused with PROJECT_MISMATCH.`,
     'Call pb_get_context before you start work. Proposals stay inactive until a person approves them in a terminal; agents cannot approve anything.',
+    KEEP_RECORDS,
+    p.first ?? '',
     'If the project keeps its plan as phases here, report starting, finishing or adding a phase with pb_request_approval type "phase", and ask the person questions with pb_question so they show in the dashboard.',
     recordLanguageInstruction(p.language) ?? '',
   ]

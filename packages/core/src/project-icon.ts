@@ -27,7 +27,28 @@ const PNG_START = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 function drawable(type: string, bytes: Buffer): boolean {
   if (type === 'image/png') return bytes.subarray(0, PNG_START.length).equals(PNG_START);
   const text = bytes.toString('utf8');
-  return /<svg\b[^>]*\sxmlns\s*=\s*["']http:\/\/www\.w3\.org\/2000\/svg["']/.test(text) && /(<\/svg|\/)>\s*(<!--[\s\S]*?-->\s*)*$/.test(text);
+  return hasNamespace(text) && isComplete(text);
+}
+
+// The file may come with a cloned repository, so both checks take time in proportion to its size.
+
+/** Whether an <svg> tag has the SVG namespace. */
+function hasNamespace(text: string): boolean {
+  for (const [tag] of text.matchAll(/<svg\b[^<>]*>/g)) {
+    if (/\sxmlns\s*=\s*["']http:\/\/www\.w3\.org\/2000\/svg["']/.test(tag)) return true;
+  }
+  return false;
+}
+
+/** Whether the picture is closed at the end of the file; only comments may follow. */
+function isComplete(text: string): boolean {
+  let rest = text.trimEnd();
+  while (rest.endsWith('-->')) {
+    const start = rest.lastIndexOf('<!--', rest.length - 7);
+    if (rest.length < 7 || start === -1) return false;
+    rest = rest.slice(0, start).trimEnd();
+  }
+  return rest.endsWith('</svg>') || rest.endsWith('/>');
 }
 
 /** The icon, null without a file, or 'unusable' when there is one that cannot be shown. Links are not followed. */

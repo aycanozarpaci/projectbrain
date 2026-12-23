@@ -1,5 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import type { Command } from 'commander';
@@ -95,6 +95,31 @@ function readSettings(root: string, rel = CLAUDE_LOCAL_SETTINGS): { text: string
   }
 }
 
+/**
+ * Refuses a change that a link would lead out of the repository: a cloned repository could link
+ * .codex/config.toml to the person's own settings. Links inside it (CLAUDE.md to AGENTS.md) are fine.
+ */
+function assertInsideRepository(root: string, changes: Change[]): void {
+  const real = realpathSync.native(root);
+  for (const c of changes) {
+    if (c.before === c.after) continue;
+    let at = root;
+    for (const part of c.path.split('/')) {
+      at = join(at, part);
+      if (lstatSync(at, { throwIfNoEntry: false }) === undefined) break;
+      let rel: string | null;
+      try {
+        rel = relative(real, realpathSync.native(at));
+      } catch {
+        rel = null; // a link to something that does not exist: writing would create it there
+      }
+      if (rel === null || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+        throw new PbError('VALIDATION', tx('{file} is a link that leads out of this project; ProjectBrain changes only files inside it. Replace the link with a real file or folder, then run this again. Nothing was changed.', { file: relative(root, at).replace(/\\/g, '/') }));
+      }
+    }
+  }
+}
+
 /** Registrations Claude Code itself has to add or remove, one per spelling of the folder. */
 interface ClaudeStep {
   command: ClaudeCommand;
@@ -148,6 +173,7 @@ function describeSteps(plan: AgentPlan): string[] {
 /** Carries out a plan the person agreed to. False when Claude Code refused a registration. */
 export function carryOut(io: Io, plan: AgentPlan, root: string): boolean {
   const real = plan.changes.filter((c) => c.before !== c.after);
+  assertInsideRepository(root, real);
   for (const c of real) {
     const p = join(root, c.path);
     if (c.after === null) rmSync(p, { force: true });
@@ -179,6 +205,7 @@ export function carryOut(io: Io, plan: AgentPlan, root: string): boolean {
 
 async function applyPlan(io: Io, plan: AgentPlan, opts: AgentsOptions, root: string): Promise<'done' | 'failed' | 'nothing' | 'declined'> {
   const real = plan.changes.filter((c) => c.before !== c.after);
+  assertInsideRepository(root, real);
   const total = real.length + stepCount(plan);
   if (total === 0) {
     io.out(`${plan.changes.length === 0 && plan.claude === null ? tx('No files to change.') : tx('Nothing to change: everything is already up to date.')}\n`);
@@ -227,6 +254,7 @@ export function planInstall(io: Io, ctx: ProjectContext, { agents, hook, instruc
   };
   if (agents.includes('gemini')) json(GEMINI_CONFIG, (s) => addGeminiServer(s, CLI_BIN, ctx.root, customHome()));
   if (hook) json(CLAUDE_LOCAL_SETTINGS, (s) => addSessionHook(s, hookCommand(CLI_BIN)));
+  assertInsideRepository(ctx.root, changes);
   return { changes, claude: agents.includes('claude') ? claudeStep(io, ctx.root) : null };
 }
 

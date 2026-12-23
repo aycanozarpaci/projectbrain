@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { accessSync, constants, existsSync, statSync } from 'node:fs';
+import { accessSync, constants, existsSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, isAbsolute, join, relative } from 'node:path';
 import { CLAUDE_REMOVE_ARGS, claudeAddArgs, claudeConfigFile, type AgentName } from '@projectbrain/core';
@@ -39,10 +39,20 @@ const isFile = (p: string): boolean => {
   }
 };
 
+/** The folder itself when a link or another spelling leads to it. */
+const realFolder = (dir: string): string => {
+  try {
+    return realpathSync.native(dir);
+  } catch {
+    return dir;
+  }
+};
+
 /** Absolute folders of PATH outside the repository, so a program someone put into it is never run. */
 export function programFolders(repoRoot: string, path = process.env.PATH ?? ''): string[] {
+  const repo = realFolder(repoRoot);
   const outside = (dir: string) => {
-    const rel = relative(repoRoot, dir);
+    const rel = relative(repo, realFolder(dir));
     return rel !== '' && (rel.startsWith('..') || isAbsolute(rel));
   };
   const home = homedir();

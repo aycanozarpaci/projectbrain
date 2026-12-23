@@ -7,6 +7,7 @@ export const TR: Readonly<Record<string, string>> = {
   "{n} more lines are not shown here. Read all of it before you approve: projectbrain imports show {ref}": "{n} satır daha var, burada gösterilmiyor. Onaylamadan önce tamamını okuyun: projectbrain imports show {ref}",
   "choose at least one agent: --claude, --codex and/or --gemini": "en az bir ajan seçin: --claude, --codex ve/veya --gemini",
   "{file} is not valid JSON; fix it first, nothing was changed": "{file} geçerli bir JSON değil; önce onu düzeltin, hiçbir şey değiştirilmedi",
+  "{file} is a link that leads out of this project; ProjectBrain changes only files inside it. Replace the link with a real file or folder, then run this again. Nothing was changed.": "{file} bu projenin dışına çıkan bir bağlantı; ProjectBrain yalnızca projenin içindeki dosyaları değiştirir. Bağlantının yerine gerçek bir dosya ya da klasör koyup yeniden çalıştırın. Hiçbir şey değiştirilmedi.",
   "create": "yeni dosya",
   "delete": "silinecek",
   "modify": "değişecek",

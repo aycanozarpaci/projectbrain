@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -66,6 +66,43 @@ describe('projectbrain setup', () => {
     expect(again.code).toBe(0);
     expect(again.stdout).toContain('Connected.');
     expect((await run(root, ['agents', 'doctor'])).stdout).not.toContain('WARN');
+  });
+
+  it('does not follow a link in the repository to files outside it', async () => {
+    const outside = tempDir();
+    try {
+      writeFileSync(join(outside, 'config.toml'), 'model = "mine"\n');
+      // A junction needs no special rights on Windows.
+      symlinkSync(outside, join(root, '.codex'), 'junction');
+      const r = await run(root, ['setup', '--no-open', '--yes'], undefined, { agentTools: fakeTools(['claude', 'codex']) });
+      expect(r.code).not.toBe(0);
+      expect(r.stderr).toContain('.codex is a link that leads out of this project');
+      expect((await run(root, ['agents', 'install', '--codex', '--no-instructions', '--yes'])).stderr).toContain('.codex is a link');
+      expect(readFileSync(join(outside, 'config.toml'), 'utf8')).toBe('model = "mine"\n');
+      expect(servers()).toEqual({});
+      expect(existsSync(join(root, '.claude'))).toBe(false);
+
+      // Uninstall would edit or delete through the same link.
+      const block = '# projectbrain:start (managed by `projectbrain agents`; edits inside are overwritten)\n[mcp_servers.projectbrain]\ncommand = "node"\n# projectbrain:end\n';
+      writeFileSync(join(outside, 'config.toml'), block);
+      expect((await run(root, ['agents', 'uninstall', '--codex', '--yes'])).stderr).toContain('.codex is a link');
+      expect(readFileSync(join(outside, 'config.toml'), 'utf8')).toBe(block);
+    } finally {
+      removeDir(outside);
+    }
+  });
+
+  it('still follows a link that stays inside the repository, and refuses one to nowhere', async () => {
+    mkdirSync(join(root, 'config'));
+    symlinkSync(join(root, 'config'), join(root, '.codex'), 'junction');
+    expect((await run(root, ['agents', 'install', '--codex', '--no-instructions', '--yes'])).code).not.toBe(0); // not set up yet
+    expect((await run(root, ['setup', '--no-open', '--yes'], undefined, { agentTools: fakeTools(['codex']) })).code).toBe(0);
+    expect(readFileSync(join(root, 'config/config.toml'), 'utf8')).toContain('[mcp_servers.projectbrain]');
+
+    symlinkSync(join(root, 'missing'), join(root, '.gemini'), 'junction');
+    const r = await run(root, ['setup', '--no-open', '--yes'], undefined, { agentTools: fakeTools(['gemini']) });
+    expect(r.stderr).toContain('.gemini is a link');
+    expect(existsSync(join(root, 'missing'))).toBe(false);
   });
 
   it('changes nothing for an agent when the person says no, and needs a person or --yes', async () => {
@@ -190,6 +227,12 @@ describe('finding Claude Code', () => {
     const folders = programFolders(repo, [repo, join(repo, 'node_modules/.bin'), '.', 'bin', '', outside].join(delimiter));
     expect(folders).toContain(outside);
     expect(folders.filter((f) => f.startsWith(repo) || !/^([A-Za-z]:|\/)/.test(f))).toEqual([]);
+    // Another way into the repository is still the repository.
+    const link = join(dir, 'link');
+    mkdirSync(join(repo, 'node_modules/.bin'), { recursive: true });
+    symlinkSync(repo, link, 'junction');
+    expect(programFolders(repo, [link, join(link, 'node_modules/.bin')].join(delimiter)).filter((f) => f.startsWith(link))).toEqual([]);
+    expect(programFolders(link, join(repo, 'node_modules/.bin')).filter((f) => f.startsWith(repo))).toEqual([]);
   });
 
   it('starts the program behind npm\'s command file directly, without a shell', () => {

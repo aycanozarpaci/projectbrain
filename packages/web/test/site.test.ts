@@ -37,6 +37,16 @@ describe('project page', () => {
     expect(new Set(commands)).toEqual(new Set([name]));
   });
 
+  it('leads to the source and to the package', () => {
+    const pack = readFileSync(join(ROOT, 'scripts/pack-cli.mjs'), 'utf8');
+    const name = /^  name: '([^']+)'/m.exec(pack)![1];
+    const repo = /https:\/\/github\.com\/[\w-]+\/[\w-]+/.exec(pack)![0];
+    for (const part of [/<header[\s\S]*?<\/header>/, /<section class="opening"[\s\S]*?<\/section>/, /<section class="setup"[\s\S]*?<\/section>/]) {
+      const links = [...part.exec(page)![0].matchAll(/href="(https:[^"]+)"/g)].map((m) => m[1]);
+      expect(links).toEqual([repo, `https://www.npmjs.com/package/${name}`]);
+    }
+  });
+
   it('draws the same brain as the dashboard', async () => {
     const { shape } = (await import(pathToFileURL(join(DOCS, 'brain.js')).href)) as { shape(): { points: unknown[] } };
     expect(shape().points).toHaveLength(String(brainView('all')).match(/h0/g)!.length);

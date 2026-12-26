@@ -290,6 +290,7 @@ packages/mcp      stdio MCP server (7 tools) with the project guard; cannot impo
 packages/web      local dashboard (node:http, server-rendered HTML); cannot import db or core/trusted
 apps/cli          Commander CLI; also hosts the MCP server and the dashboard
 scripts/          pack-cli.mjs (builds the npm package), smoke-pack.mjs (installs and runs it)
+docs/             the project page (GitHub Pages): plain HTML, CSS and JavaScript, nothing to build
 docs/screenshots  images used in this README
 ```
 Dependency direction: `shared <- db <- core <- (cli | mcp | web)`. A test enforces it, and also that nothing starts a process except the CLI opening the dashboard's own loopback URL. The product contract is [PROJECT_SPEC.md](PROJECT_SPEC.md); the dashboard's design language is [DESIGN.md](DESIGN.md). Contributors using coding agents: see [AGENTS.md](AGENTS.md).
